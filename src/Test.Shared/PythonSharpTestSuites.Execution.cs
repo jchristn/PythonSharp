@@ -1,0 +1,233 @@
+namespace Test.Shared
+{
+    using System;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PythonSharp;
+    using Touchstone.Core;
+
+    public static partial class PythonSharpTestSuites
+    {
+        private const string EchoScript =
+            "def process(req):\n" +
+            "    return req\n";
+
+        private const string GreetScript =
+            "def process(req):\n" +
+            "    print(\"Hello from user code!\")\n" +
+            "    return req\n";
+
+        private const string TransformScript =
+            "def process(req):\n" +
+            "    req[\"added\"] = 42\n" +
+            "    return req\n";
+
+        private const string RaiseScript =
+            "def process(req):\n" +
+            "    raise ValueError(\"intentional failure\")\n";
+
+        private const string MissingProcessScript =
+            "def not_process(req):\n" +
+            "    return req\n";
+
+        private static TestSuiteDescriptor BuildExecutionSuite(PythonSharpTestSettings settings)
+        {
+            string suiteId = "PythonExecution";
+
+            return new TestSuiteDescriptor(
+                suiteId,
+                "End-to-end script execution against a real Python interpreter",
+                new[]
+                {
+                    PythonCase(settings, suiteId, "EchoRoundTrip", "RunScript returns the input dictionary unchanged", TestEchoRoundTrip),
+                    PythonCase(settings, suiteId, "ConsoleOutputCaptured", "RunScript captures stdout emitted by user code", TestConsoleOutputCaptured),
+                    PythonCase(settings, suiteId, "DataTransformation", "RunScript returns data mutated by user code", TestDataTransformation),
+                    PythonCase(settings, suiteId, "EmptyObjectInput", "RunScript round-trips an empty JSON object", TestEmptyObjectInput),
+                    PythonCase(settings, suiteId, "NestedJsonInput", "RunScript round-trips nested JSON structures", TestNestedJsonInput),
+                    PythonCase(settings, suiteId, "CustomContentType", "RunScript honors a caller-supplied content type", TestCustomContentType),
+                    PythonCase(settings, suiteId, "ProcessRaisesHandledGracefully", "A raised Python exception yields a failed result rather than throwing", TestProcessRaises),
+                    PythonCase(settings, suiteId, "MissingProcessHandledGracefully", "A script without process() yields a failed result", TestMissingProcess),
+                    PythonCase(settings, suiteId, "EmptyInputHandledGracefully", "Null/empty input data yields a failed result rather than throwing", TestEmptyInput)
+                });
+        }
+
+        private static TestCaseDescriptor PythonCase(
+            PythonSharpTestSettings settings,
+            string suiteId,
+            string caseId,
+            string displayName,
+            Func<CancellationToken, Task> executeAsync)
+        {
+            if (!settings.HasPython) return SkipCase(suiteId, caseId, displayName, NoPythonReason);
+            return new TestCaseDescriptor(suiteId, caseId, displayName, executeAsync);
+        }
+
+        private static Task TestEchoRoundTrip(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"hello\": \"world\"}");
+
+                AssertSuccess(result, "echo");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual("world", doc.RootElement.GetProperty("hello").GetString(), "echoed value");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestConsoleOutputCaptured(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("greet.py", GreetScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"hello\": \"world\"}");
+
+                AssertSuccess(result, "greet");
+                AssertContains(result.ConsoleOutput ?? String.Empty, "Hello from user code!", "captured console output");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestDataTransformation(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("transform.py", TransformScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"value\": 1}");
+
+                AssertSuccess(result, "transform");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual(42, doc.RootElement.GetProperty("added").GetInt32(), "added value");
+                AssertEqual(1, doc.RootElement.GetProperty("value").GetInt32(), "preserved value");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestEmptyObjectInput(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{}");
+
+                AssertSuccess(result, "empty object");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                int count = 0;
+                foreach (JsonProperty _ in doc.RootElement.EnumerateObject()) count++;
+                AssertEqual(0, count, "empty object property count");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestNestedJsonInput(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"outer\": {\"inner\": [1, 2, 3]}}");
+
+                AssertSuccess(result, "nested");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                JsonElement inner = doc.RootElement.GetProperty("outer").GetProperty("inner");
+                AssertEqual(3, inner.GetArrayLength(), "nested array length");
+                AssertEqual(3, inner[2].GetInt32(), "nested array last element");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestCustomContentType(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"x\": 1}", "text/plain");
+
+                AssertSuccess(result, "custom content type");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual(1, doc.RootElement.GetProperty("x").GetInt32(), "value with custom content type");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestProcessRaises(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("boom.py", RaiseScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"a\": 1}");
+
+                AssertNotNull(result, "result");
+                AssertFalse(result.Success, "a raised exception should produce a failed result");
+                AssertFalse(result.Result == 0, "a raised exception should produce a non-zero command result");
+                AssertNotNullOrEmpty(result.ErrorOutput, "error output for a raised exception");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestMissingProcess(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("noprocess.py", MissingProcessScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"a\": 1}");
+
+                AssertNotNull(result, "result");
+                AssertFalse(result.Success, "a missing process() should produce a failed result");
+                AssertNotNullOrEmpty(result.ErrorOutput, "error output for a missing process()");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestEmptyInput(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                // Null input becomes an empty string, which is not valid JSON; the runner must surface
+                // this as a failed result rather than throwing.
+                PythonResult result = runner.RunScript(script, null!);
+
+                AssertNotNull(result, "result");
+                AssertFalse(result.Success, "empty input should produce a failed result");
+                AssertNotNullOrEmpty(result.ErrorOutput, "error output for empty input");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static void AssertSuccess(PythonResult result, string label)
+        {
+            AssertNotNull(result, label + " result");
+            if (!result.Success)
+            {
+                throw new InvalidOperationException(
+                    "Expected " + label + " to succeed but it failed. Result=" + result.Result.ToString()
+                    + ", Error=" + (result.ErrorOutput ?? "(null)")
+                    + ", Exception=" + (result.Exception?.ToString() ?? "(null)"));
+            }
+
+            AssertEqual(0, result.Result, label + " command result");
+            AssertNull(result.Exception, label + " exception");
+            AssertNotNullOrEmpty(result.Data, label + " data");
+        }
+    }
+}

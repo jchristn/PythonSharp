@@ -91,6 +91,30 @@ _out_file.write(json.dumps(_resp_obj))
 - The input variable `req` to this method is a dictionary (deserialized from the JSON string supplied when invoking `runner.RunScript`)
 - The `def process(req):` method should return a dictionary
 
+## Testing
+
+PythonSharp uses [Touchstone](https://www.nuget.org/packages/Touchstone.Core) to define its test cases once and execute them through multiple runners.  The test projects live under `src`:
+
+- **Test.Shared** — the single source of truth.  All test suites (`PythonSharpTestSuites`) are defined here as runner-agnostic Touchstone descriptors covering `PythonEnvironment`, `PythonResult`, `LoggingSettings`, and `PythonRunner`, in both positive and negative cases.
+- **Test.Automated** — a console host that executes the shared suites through the Touchstone CLI runner.
+- **Test.Xunit** — executes the shared suites via `dotnet test` using the Touchstone xUnit adapter.
+- **Test.Nunit** — executes the shared suites via `dotnet test` using the Touchstone NUnit adapter.
+
+The `Test` project remains an interactive console for manually exercising the library against your own scripts.
+
+Integration suites that require a real Python interpreter are automatically skipped when one cannot be located.  Python and pip are auto-detected from `PATH`; override them with the `PYTHONSHARP_TEST_PYTHON` and `PYTHONSHARP_TEST_PIP` environment variables (or `--python` / `--pip` on the console runner).
+
+```
+# Run the console (CLI) runner
+dotnet run --project src/Test.Automated
+
+# Run through xUnit or NUnit
+dotnet test src/Test.Xunit
+dotnet test src/Test.Nunit
+```
+
+Slower or environment-sensitive suites are opt-in: pass `--run-venv-execution` to execute a script from within a freshly-created virtual environment, or `--run-requirements` to exercise pip-based requirements installation (the corresponding `PYTHONSHARP_TEST_RUN_VENV_EXECUTION` and `PYTHONSHARP_TEST_RUN_REQUIREMENTS` environment variables enable them for the `dotnet test` runners).
+
 ## Version History
 
 Refer to CHANGELOG.md for version history.
