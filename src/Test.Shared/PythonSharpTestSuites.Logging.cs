@@ -19,7 +19,8 @@ namespace Test.Shared
                     SyncCase(suiteId, "Defaults", "LoggingSettings exposes the expected defaults", TestLoggingDefaults),
                     SyncCase(suiteId, "PropertyRoundTrip", "LoggingSettings properties round-trip assigned values", TestLoggingRoundTrip),
                     SyncCase(suiteId, "LoggerInvokedWithFormatting", "Runner logging dispatches formatted messages to the Logger delegate", TestLoggerInvoked),
-                    SyncCase(suiteId, "CustomLogHeaderApplied", "A custom LogHeader is applied to emitted messages", TestCustomLogHeader)
+                    SyncCase(suiteId, "CustomLogHeaderApplied", "A custom LogHeader is applied to emitted messages", TestCustomLogHeader),
+                    SyncCase(suiteId, "EmptyLogHeaderOmitsPrefix", "An empty LogHeader emits messages without a header prefix", TestEmptyLogHeader)
                 });
         }
 
@@ -90,6 +91,28 @@ namespace Test.Shared
 
             AssertTrue(captured.Count > 0, "Logger should have received at least one message");
             AssertContains(captured[captured.Count - 1], "[PySharpTest]", "custom log header");
+        }
+
+        private static void TestEmptyLogHeader()
+        {
+            List<string> captured = new List<string>();
+
+            PythonEnvironment env = new PythonEnvironment();
+            env.VirtualEnvironmentPath = null;
+
+            PythonRunner runner = new PythonRunner(env);
+            runner.Logging.ConsoleLogging = false;
+            runner.Logging.LogHeader = String.Empty;
+            runner.Logging.Logger = (sev, msg) => captured.Add(msg);
+
+            runner.InitializeVirtualEnvironment();
+
+            AssertTrue(captured.Count > 0, "Logger should have received at least one message");
+
+            string last = captured[captured.Count - 1];
+            AssertFalse(last.Contains("[PythonSharp]"), "empty LogHeader should omit the default header prefix");
+            // With no header the formatted message begins directly with the severity label.
+            AssertTrue(last.StartsWith("[DEBUG]"), "message with an empty header should start with the severity label");
         }
     }
 }

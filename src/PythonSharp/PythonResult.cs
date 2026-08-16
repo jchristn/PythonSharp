@@ -1,7 +1,6 @@
 ﻿namespace PythonSharp
 {
     using System;
-    using System.Collections.Specialized;
 
     /// <summary>
     /// Python result.

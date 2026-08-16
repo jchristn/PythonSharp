@@ -31,6 +31,10 @@ namespace Test.Shared
             "def not_process(req):\n" +
             "    return req\n";
 
+        private const string ListReturnScript =
+            "def process(req):\n" +
+            "    return [1, 2, 3]\n";
+
         private static TestSuiteDescriptor BuildExecutionSuite(PythonSharpTestSettings settings)
         {
             string suiteId = "PythonExecution";
@@ -46,6 +50,9 @@ namespace Test.Shared
                     PythonCase(settings, suiteId, "EmptyObjectInput", "RunScript round-trips an empty JSON object", TestEmptyObjectInput),
                     PythonCase(settings, suiteId, "NestedJsonInput", "RunScript round-trips nested JSON structures", TestNestedJsonInput),
                     PythonCase(settings, suiteId, "CustomContentType", "RunScript honors a caller-supplied content type", TestCustomContentType),
+                    PythonCase(settings, suiteId, "SingleQuoteInputEscaped", "RunScript escapes single quotes embedded in input data", TestSingleQuoteInput),
+                    PythonCase(settings, suiteId, "UnicodeInputRoundTrip", "RunScript round-trips non-ASCII input data", TestUnicodeInput),
+                    PythonCase(settings, suiteId, "NonObjectReturn", "RunScript serializes a non-object (list) return value", TestNonObjectReturn),
                     PythonCase(settings, suiteId, "ProcessRaisesHandledGracefully", "A raised Python exception yields a failed result rather than throwing", TestProcessRaises),
                     PythonCase(settings, suiteId, "MissingProcessHandledGracefully", "A script without process() yields a failed result", TestMissingProcess),
                     PythonCase(settings, suiteId, "EmptyInputHandledGracefully", "Null/empty input data yields a failed result rather than throwing", TestEmptyInput)
@@ -159,6 +166,58 @@ namespace Test.Shared
                 AssertSuccess(result, "custom content type");
                 using JsonDocument doc = JsonDocument.Parse(result.Data!);
                 AssertEqual(1, doc.RootElement.GetProperty("x").GetInt32(), "value with custom content type");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestSingleQuoteInput(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                // The runner escapes single quotes before embedding the payload in the generated
+                // Python source; the apostrophe must survive the round-trip intact.
+                PythonResult result = runner.RunScript(script, "{\"name\": \"O'Brien\"}");
+
+                AssertSuccess(result, "single quote");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual("O'Brien", doc.RootElement.GetProperty("name").GetString(), "escaped single-quote value");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestUnicodeInput(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"city\": \"café\"}");
+
+                AssertSuccess(result, "unicode");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual("café", doc.RootElement.GetProperty("city").GetString(), "unicode value round-trip");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestNonObjectReturn(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("list.py", ListReturnScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult result = runner.RunScript(script, "{\"ignored\": true}");
+
+                AssertSuccess(result, "non-object return");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual(3, doc.RootElement.GetArrayLength(), "returned array length");
+                AssertEqual(1, doc.RootElement[0].GetInt32(), "returned array first element");
+                AssertEqual(3, doc.RootElement[2].GetInt32(), "returned array last element");
                 return Task.CompletedTask;
             });
         }

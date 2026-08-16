@@ -6,7 +6,6 @@
     using System.Runtime.InteropServices;
     using System.Text;
     using HeyShelli;
-    using RestWrapper;
 
     /// <summary>
     /// Python runner.
