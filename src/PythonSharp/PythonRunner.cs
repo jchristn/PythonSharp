@@ -289,8 +289,9 @@
             if (_PythonEnvironment.DisplayPipPackages)
                 cmdEntriesList.Add(ShellQuote(executable) + " -m pip list");
 
-            cmdEntriesList.Add("cd " + ShellQuote(workingDirectory));
-            cmdEntriesList.Add(ShellQuote(executable) + " " + guid + ".py");
+            // On Windows, cd changes the drive only with /d.
+            cmdEntriesList.Add((RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "cd /d " : "cd ") + ShellQuote(workingDirectory));
+            cmdEntriesList.Add(ShellQuote(executable) + " " + ShellQuote(masterScriptFilename));
 
             // Every command must succeed for the next to run, so the exit code is the script's.
             string cmd = String.Join(" && ", cmdEntriesList);
