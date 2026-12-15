@@ -4,6 +4,11 @@
         <name>PythonSharp</name>
     </assembly>
     <members>
+        <member name="T:PythonSharp.Compatibility">
+            <summary>
+            What the library needs of newer versions of .NET that .NET Standard does not have.
+            </summary>
+        </member>
         <member name="T:PythonSharp.ExecutionModeEnum">
             <summary>
             Execution mode.

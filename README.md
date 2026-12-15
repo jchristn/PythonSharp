@@ -12,6 +12,11 @@ Why not just use [pythonnet](https://github.com/pythonnet/pythonnet)?  Pythonnet
 
 If you have any issues or feedback, please file an issue here in Github. We'd love to have you help by contributing code for new features, optimization to the existing codebase, ideas for future releases, or fixes!
 
+## Requirements
+
+- .NET 8 or later, .NET Framework 4.8, or another platform that supports .NET Standard 2.0 or 2.1
+- Python 3.  `Worker` mode is tested with Python 3.12
+
 ## Example Project
 
 Refer to the ```Test``` project for exercising the library.  This example uses the default execution mode; see [Execution Modes](#execution-modes) for running many calls quickly.
@@ -157,14 +162,22 @@ PythonSharp uses [Touchstone](https://www.nuget.org/packages/Touchstone.Core) to
 - **Test.Aot**: the same console host, published as a native AOT binary.
 - **Test.Xunit**: executes the shared suites via `dotnet test` using the Touchstone xUnit adapter.
 - **Test.Nunit**: executes the shared suites via `dotnet test` using the Touchstone NUnit adapter.
+- **Test.NetFramework**: a short list of checks on .NET Framework 4.8, for Windows.
 
-The `Test` project remains an interactive console for manually exercising the library against your own scripts.
+To try the library by hand, start the `Test` project, an interactive console.  It runs the samples, runs a script of your own in either execution mode, and measures the time of a call:
+
+```
+dotnet run --project src/Test -f net10.0
+```
 
 Integration suites that require a real Python interpreter are automatically skipped when one cannot be located.  Python and pip are auto-detected from `PATH`; override them with the `PYTHONSHARP_TEST_PYTHON` and `PYTHONSHARP_TEST_PIP` environment variables (or `--python` / `--pip` on the console runner).
 
 ```
 # Run the console (CLI) runner
-dotnet run --project src/Test.Automated
+dotnet run --project src/Test.Automated -f net10.0
+
+# Run it against the .NET Standard 2.0 build
+dotnet run --project src/Test.Automated -f net10.0 -p:LibraryFramework=netstandard2.0
 
 # Run through xUnit or NUnit
 dotnet test src/Test.Xunit

@@ -301,7 +301,7 @@
                 ? new string[] { "python.exe", "python3.exe" }
                 : new string[] { "python3", "python" };
 
-            foreach (string directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            foreach (string directory in path.Split(new char[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries))
             {
                 foreach (string name in names)
                 {

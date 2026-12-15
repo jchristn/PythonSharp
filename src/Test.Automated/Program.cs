@@ -1,7 +1,11 @@
 namespace Test.Automated
 {
     using System;
+    using System.Linq;
+    using System.Reflection;
+    using System.Runtime.Versioning;
     using System.Threading.Tasks;
+    using PythonSharp;
     using Test.Shared;
     using Touchstone.Cli;
 
@@ -41,10 +45,28 @@ namespace Test.Automated
 
             PrintConfiguration(settings, resultsPath);
 
+            if (!IsRequestedLibrary())
+            {
+                Console.WriteLine("This is not the build of the library that LibraryFramework asked for.");
+                return 1;
+            }
+
             ConsoleRunnerOptions options = new ConsoleRunnerOptions();
             options.JsonResultsPath = resultsPath;
 
             return await ConsoleRunner.RunAsync(PythonSharpTestSuites.All, options).ConfigureAwait(false);
+        }
+
+        private static string LibraryFramework()
+        {
+            return typeof(PythonRunner).Assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName ?? "(unknown)";
+        }
+
+        private static bool IsRequestedLibrary()
+        {
+            string? requested = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "LibraryFramework")?.Value;
+            if (requested == null) return true;
+            return LibraryFramework() == ".NETStandard,Version=v" + requested.Replace("netstandard", "");
         }
 
         private static bool ParseArguments(string[] args, PythonSharpTestSettings settings, out string? resultsPath)
@@ -133,7 +155,7 @@ namespace Test.Automated
 
         private static void PrintUsage()
         {
-            Console.WriteLine("Usage: dotnet run --project src/Test.Automated -- [options]");
+            Console.WriteLine("Usage: dotnet run --project src/Test.Automated -f net10.0 -- [options]");
             Console.WriteLine("");
             Console.WriteLine("Options:");
             Console.WriteLine("  --python <path>          Full path to the Python interpreter (auto-detected by default)");
@@ -153,9 +175,9 @@ namespace Test.Automated
             Console.WriteLine("  PYTHONSHARP_TEST_VERBOSE");
             Console.WriteLine("");
             Console.WriteLine("Examples:");
-            Console.WriteLine("  dotnet run --project src/Test.Automated");
-            Console.WriteLine("  dotnet run --project src/Test.Automated -- --run-venv-execution");
-            Console.WriteLine("  dotnet run --project src/Test.Automated -- --python /usr/bin/python3 --results results.json");
+            Console.WriteLine("  dotnet run --project src/Test.Automated -f net10.0");
+            Console.WriteLine("  dotnet run --project src/Test.Automated -f net10.0 -- --run-venv-execution");
+            Console.WriteLine("  dotnet run --project src/Test.Automated -f net10.0 -- --python /usr/bin/python3 --results results.json");
         }
 
         private static void PrintConfiguration(PythonSharpTestSettings settings, string? resultsPath)
@@ -163,6 +185,7 @@ namespace Test.Automated
             if (settings == null) throw new ArgumentNullException(nameof(settings));
 
             Console.WriteLine("Configuration:");
+            Console.WriteLine("  Library:           " + LibraryFramework());
             Console.WriteLine("  Python:            " + (String.IsNullOrWhiteSpace(settings.PythonExecutable) ? "(not found)" : settings.PythonExecutable));
             Console.WriteLine("  Pip:               " + (String.IsNullOrWhiteSpace(settings.PipCommand) ? "(not found)" : settings.PipCommand));
             Console.WriteLine("  Has Python:        " + settings.HasPython.ToString());

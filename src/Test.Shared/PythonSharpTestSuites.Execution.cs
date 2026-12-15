@@ -54,6 +54,7 @@ namespace Test.Shared
                 {
                     PythonCase(settings, suiteId, "EchoRoundTrip", "RunScript returns the input dictionary unchanged", TestEchoRoundTrip),
                     PythonCase(settings, suiteId, "ConsoleOutputCaptured", "RunScript captures stdout emitted by user code", TestConsoleOutputCaptured),
+                    PythonCase(settings, suiteId, "OutputIsExact", "ConsoleOutput and ErrorOutput hold what the script printed and nothing else", TestOutputIsExact),
                     PythonCase(settings, suiteId, "DataTransformation", "RunScript returns data mutated by user code", TestDataTransformation),
                     PythonCase(settings, suiteId, "EmptyObjectInput", "RunScript round-trips an empty JSON object", TestEmptyObjectInput),
                     PythonCase(settings, suiteId, "NestedJsonInput", "RunScript round-trips nested JSON structures", TestNestedJsonInput),
@@ -81,6 +82,25 @@ namespace Test.Shared
         {
             if (!settings.HasPython) return SkipCase(suiteId, caseId, displayName, NoPythonReason);
             return new TestCaseDescriptor(suiteId, caseId, displayName, executeAsync);
+        }
+
+        private static Task TestOutputIsExact(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                context.WriteScript("silent.py", "def process(req):\n    return req\n");
+                context.WriteScript("prints.py", "import sys\ndef process(req):\n    print('a\\n\\nb')\n    print('c', file=sys.stderr)\n    return req\n");
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                PythonResult silent = runner.RunScript("silent.py", "{}");
+                AssertEqual("", silent.ConsoleOutput, "console output of a script that prints nothing");
+                AssertEqual("", silent.ErrorOutput, "error output of a script that prints nothing");
+
+                PythonResult prints = runner.RunScript("prints.py", "{}");
+                AssertEqual("a\n\nb\n", prints.ConsoleOutput.Replace("\r\n", "\n"), "console output");
+                AssertEqual("c\n", prints.ErrorOutput.Replace("\r\n", "\n"), "error output");
+                return Task.CompletedTask;
+            });
         }
 
         private static Task TestEchoRoundTrip(CancellationToken ct)

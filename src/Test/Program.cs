@@ -1,6 +1,9 @@
-﻿namespace Test
+namespace Test
 {
     using System;
+    using System.Diagnostics;
+    using System.IO;
+    using System.Threading.Tasks;
     using GetSomeInput;
     using PythonSharp;
 
@@ -16,9 +19,10 @@
         #region Private-Members
 
         private static bool _RunForever = true;
-        private static string _PythonExecutable = @"C:\Program Files\Python312\python.exe";
-        private static string _PipCommand = @"C:\Program Files\Python312\Scripts\pip.exe";
+        private static string? _PythonExecutable = PythonEnvironment.FindPythonExecutable();
         private static bool _QuietRequirementsInstallation = false;
+        private static ExecutionModeEnum _Mode = ExecutionModeEnum.Filesystem;
+        private static string? _ScriptFile = null;
         private static bool _LogShellCommands = true;
         private static bool _LogConsoleOutput = true;
         private static bool _LogErrorOutput = true;
@@ -31,32 +35,54 @@
         /// Main.
         /// </summary>
         /// <param name="args"></param>
-        public static void Main(string[] args)
+        public static async Task Main(string[] args)
         {
             Welcome();
+            Menu();
 
             while (_RunForever)
             {
                 string userInput = Inputty.GetString("Command [?/help]:", null, false);
 
-                switch (userInput)
+                try
                 {
-                    case "?":
-                        Menu();
-                        break;
-                    case "q":
-                        _RunForever = false;
-                        break;
-                    case "c":
-                    case "cls":
-                        Console.Clear();
-                        break;
-                    case "sample1":
-                        RunSample1();
-                        break;
-                    case "sample2":
-                        RunSample2();
-                        break;
+                    switch (userInput)
+                    {
+                        case "?":
+                        case "help":
+                            Menu();
+                            break;
+                        case "q":
+                            _RunForever = false;
+                            break;
+                        case "c":
+                        case "cls":
+                            Console.Clear();
+                            break;
+                        case "sample1":
+                            RunSample1();
+                            break;
+                        case "sample2":
+                            RunSample2();
+                            break;
+                        case "run":
+                            await RunYourScript();
+                            break;
+                        case "mode":
+                            _Mode = _Mode == ExecutionModeEnum.Worker ? ExecutionModeEnum.Filesystem : ExecutionModeEnum.Worker;
+                            Console.WriteLine("Execution mode for 'run' and 'bench' : " + _Mode);
+                            break;
+                        case "bench":
+                            await Benchmark();
+                            break;
+                        default:
+                            Console.WriteLine("Unknown command.  Enter ? for the list.");
+                            break;
+                    }
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine(Environment.NewLine + e.GetType().Name + ": " + e.Message + Environment.NewLine);
                 }
             }
         }
@@ -74,12 +100,10 @@
             Console.WriteLine("");
             Console.WriteLine("PythonSharp Test Console");
             Console.WriteLine("");
-            Console.WriteLine("Please set the variables '_PythonExecutable' and '_PipCommand'");
-            Console.WriteLine("with full path and filename according to your environment.");
+            Console.WriteLine("Set the variable '_PythonExecutable' to use another Python");
             Console.WriteLine("");
             Console.WriteLine("Currently using:");
             Console.WriteLine("| Python : " + _PythonExecutable);
-            Console.WriteLine("| Pip    : " + _PipCommand);
             Console.WriteLine("");
         }
 
@@ -90,8 +114,11 @@
             Console.WriteLine("  ?              Help, this menu");
             Console.WriteLine("  q              Exit the application");
             Console.WriteLine("  cls            Clear the console");
-            Console.WriteLine("  sample1        Execute the sample1 application");
-            Console.WriteLine("  sample2        Execute the sample2 application");
+            Console.WriteLine("  sample1        Run Sample1/script.py, which returns its input");
+            Console.WriteLine("  sample2        Run Sample2/script.py, which uses a virtual environment and a package (installed on the first run)");
+            Console.WriteLine("  run            Run a script of your own");
+            Console.WriteLine("  mode           Switch between Filesystem and Worker mode, currently " + _Mode);
+            Console.WriteLine("  bench          Time 100 calls of Sample1/script.py in the current mode");
             Console.WriteLine("");
         }
 
@@ -107,9 +134,9 @@
             {
                 Console.WriteLine("| GUID            : " + result.GUID.ToString());
                 Console.WriteLine("| Success         : " + result.Success);
-                Console.WriteLine("| Commmand result : " + result.Result);
-                Console.WriteLine("| Console output  : " + result.ConsoleOutput);
-                Console.WriteLine("| Error output    : " + result.ErrorOutput);
+                Console.WriteLine("| Command result  : " + result.Result);
+                Console.WriteLine("| Console output  : " + Describe(result.ConsoleOutput));
+                Console.WriteLine("| Error output    : " + Describe(result.ErrorOutput));
                 Console.WriteLine("| Data            : " + result.Data);
                 Console.WriteLine("| Exception       : " + (result.Exception != null ? Environment.NewLine + result.Exception.ToString() : "(null)"));
             }
@@ -118,25 +145,73 @@
             return;
         }
 
+        private static string Describe(string output)
+        {
+            output = output?.Trim() ?? "";
+            if (output.Length < 1) return "(none)";
+
+            // Further lines are indented, so they cannot be mistaken for the next field.
+            return output.Replace("\n", "\n|                   ");
+        }
+
         private static void Log(Severity sev, string msg)
         {
             Console.WriteLine(msg);
+        }
+
+        // The samples are copied next to the application, so they are found from any directory.
+        private static string SamplePath(string sample)
+        {
+            return Path.Combine(AppContext.BaseDirectory, sample);
+        }
+
+        private static PythonRunner BuildRunner(string scriptPath)
+        {
+            PythonEnvironment env = new PythonEnvironment();
+            if (_PythonExecutable != null) env.PythonExecutable = _PythonExecutable;
+            env.ScriptPath = scriptPath;
+            env.ExecutionMode = _Mode;
+
+            PythonRunner runner = new PythonRunner(env);
+            runner.Logging.ConsoleLogging = false;
+            return runner;
+        }
+
+        private static async Task RunYourScript()
+        {
+            string entered = Inputty.GetString("Script file:", _ScriptFile ?? Path.Combine(SamplePath("Sample1"), "script.py"), false);
+            string data = Inputty.GetString("Data (JSON):", "{ \"hello\": \"world\" }", false);
+
+            _ScriptFile = Path.GetFullPath(entered);
+            using (PythonRunner runner = BuildRunner(Path.GetDirectoryName(_ScriptFile)!))
+            {
+                Stopwatch stopwatch = Stopwatch.StartNew();
+                PythonResult result = await runner.RunScriptAsync(Path.GetFileName(_ScriptFile), data);
+                EnumerateResult(result);
+                Console.WriteLine(_Mode + " mode, " + stopwatch.ElapsedMilliseconds + " ms" + Environment.NewLine);
+            }
+        }
+
+        private static async Task Benchmark()
+        {
+            using (PythonRunner runner = BuildRunner(SamplePath("Sample1")))
+            {
+                await runner.RunScriptAsync("script.py", "{ }");
+                Stopwatch stopwatch = Stopwatch.StartNew();
+                for (int i = 0; i < 100; i++) await runner.RunScriptAsync("script.py", "{ }");
+                Console.WriteLine(_Mode + " mode: " + (stopwatch.Elapsed.TotalMilliseconds / 100).ToString("F2") + " ms per call" + Environment.NewLine);
+            }
         }
 
         private static void RunSample1()
         {
             // no virtual environment
 
-            string data = Inputty.GetString("Data:", null, true);
+            string data = Inputty.GetString("Data:", "{ \"hello\": \"world\" }", false);
 
             PythonEnvironment env = new PythonEnvironment();
-            env.PythonExecutable = _PythonExecutable;
-            env.PipCommand = _PipCommand;
-            env.RequirementsFile = null;
-            env.ScriptPath = "./sample1/";
-            env.VirtualEnvironmentPath = null;
-            env.DisplayPipPackages = false;
-            env.DisplayFullScript = true;
+            if (_PythonExecutable != null) env.PythonExecutable = _PythonExecutable;
+            env.ScriptPath = SamplePath("Sample1");
             env.ExecutionMode = ExecutionModeEnum.Filesystem;
             env.QuietRequirementsInstallation = _QuietRequirementsInstallation;
 
@@ -154,15 +229,13 @@
         {
             // virtual environment
 
-            string data = Inputty.GetString("Data:", null, true);
+            string data = Inputty.GetString("Data:", "{ \"hello\": \"world\" }", false);
 
             PythonEnvironment env = new PythonEnvironment();
-            env.PythonExecutable = _PythonExecutable;
-            env.PipCommand = _PipCommand;
-            env.RequirementsFile = "./sample2/requirements.txt";
-            env.ScriptPath = "./sample2/";
-            env.VirtualEnvironmentPath = "./sample2/venv2";
-            env.DisplayPipPackages = false;
+            if (_PythonExecutable != null) env.PythonExecutable = _PythonExecutable;
+            env.RequirementsFile = Path.Combine(SamplePath("Sample2"), "requirements.txt");
+            env.VirtualEnvironmentPath = Path.Combine(SamplePath("Sample2"), "venv2");
+            env.ScriptPath = SamplePath("Sample2");
             env.ExecutionMode = ExecutionModeEnum.Filesystem;
             env.QuietRequirementsInstallation = _QuietRequirementsInstallation;
 

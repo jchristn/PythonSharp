@@ -2,6 +2,14 @@
 
 ## Current Version
 
+v1.1.1
+
+- The package has builds for .NET Standard 2.0, .NET Standard 2.1, and .NET 10, next to .NET 8, so it also works on .NET Framework 4.8
+- `ConsoleOutput` and `ErrorOutput` no longer end with an extra blank line in `Filesystem` mode.  `ErrorOutput` is empty when nothing was written to it
+- The `Test` console runs on .NET 10, finds Python and its samples by itself, and can run your own script, switch execution modes, and time calls
+
+## Previous Versions
+
 v1.1.0
 
 - `Worker` execution mode: Python processes stay running between calls, so a call takes a fraction of a millisecond instead of the time to start a shell and Python.  `Filesystem` remains the default
@@ -12,8 +20,6 @@ v1.1.0
 - `PythonExecutable` is optional: when it is not set, the first `python3` or `python` found in PATH is used.  `PythonEnvironment.FindPythonExecutable` returns it
 - Virtual environments are created once when several calls start at the same time
 - Native AOT is supported and tested
-
-## Previous Versions
 
 v1.0.4
 

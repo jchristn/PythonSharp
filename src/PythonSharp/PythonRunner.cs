@@ -339,7 +339,7 @@
                 shelli.LinuxShell = _PythonEnvironment.ShellCommandLinux;
             }
             else if (
-                RuntimeInformation.IsOSPlatform(OSPlatform.FreeBSD)
+                RuntimeInformation.IsOSPlatform(OSPlatform.Create("FREEBSD"))
                 || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
                 shelli.LinuxShell = _PythonEnvironment.ShellCommandMac;
@@ -379,8 +379,9 @@
             StringBuilder sbOutput = new StringBuilder();
             StringBuilder sbError = new StringBuilder();
 
-            shelli.OutputDataReceived += (string msg) => sbOutput.Append(msg + Environment.NewLine);
-            shelli.ErrorDataReceived += (string msg) => sbError.Append(msg + Environment.NewLine);
+            // A null message marks the end of the output, and is not a line of it.
+            shelli.OutputDataReceived += (string msg) => { if (msg != null) sbOutput.Append(msg + Environment.NewLine); };
+            shelli.ErrorDataReceived += (string msg) => { if (msg != null) sbError.Append(msg + Environment.NewLine); };
 
             #endregion
 

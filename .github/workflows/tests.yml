@@ -11,7 +11,7 @@ jobs:
   test:
     name: Full suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -39,14 +39,27 @@ jobs:
         run: dotnet build src/PythonSharp.sln --no-restore
 
       - name: Run console tests
-        run: dotnet run --project src/Test.Automated --no-build -- --run-venv-execution --run-requirements --results results.json
+        run: dotnet run --project src/Test.Automated -f net8.0 --no-build -- --run-venv-execution --run-requirements --results results.json
+
+      - name: Run console tests (.NET 10)
+        run: dotnet run --project src/Test.Automated -f net10.0 --no-build -- --run-venv-execution --run-requirements --results results-net10.0.json
+
+      - name: Run console tests against the .NET Standard 2.0 build
+        run: dotnet run --project src/Test.Automated -f net10.0 -p:LibraryFramework=netstandard2.0 -- --run-venv-execution --results results-netstandard2.0.json
+
+      - name: Run console tests against the .NET Standard 2.1 build
+        run: dotnet run --project src/Test.Automated -f net10.0 -p:LibraryFramework=netstandard2.1 -- --run-venv-execution --results results-netstandard2.1.json
+
+      - name: Run checks on .NET Framework
+        if: runner.os == 'Windows'
+        run: dotnet run --project src/Test.NetFramework
 
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results-${{ matrix.os }}
-          path: results.json
+          path: results*.json
           if-no-files-found: warn
 
   # The same suites as a native binary, which shows that the library still works after trimming and ahead-of-time

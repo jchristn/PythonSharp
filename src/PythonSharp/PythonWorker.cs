@@ -75,8 +75,7 @@
             info.RedirectStandardError = true;
             info.StandardErrorEncoding = new UTF8Encoding(false);
             info.WorkingDirectory = String.IsNullOrEmpty(environment.ScriptPath) ? Directory.GetCurrentDirectory() : environment.ScriptPath;
-            info.ArgumentList.Add("-c");
-            info.ArgumentList.Add(_Bootstrap);
+            Compatibility.SetArguments(info, "-c", _Bootstrap);
 
             if (!String.IsNullOrEmpty(environment.VirtualEnvironmentPath))
             {
@@ -225,29 +224,34 @@
 
         private async Task WriteRequestAsync(string script, string inputData, bool execute, bool reload)
         {
-            ArrayBufferWriter<byte> header = new ArrayBufferWriter<byte>();
+            byte[] header = null;
 
-            using (Utf8JsonWriter writer = new Utf8JsonWriter(header))
+            using (MemoryStream stream = new MemoryStream())
             {
-                writer.WriteStartObject();
-                writer.WriteString("script", script);
-                writer.WriteBoolean("execute", execute);
-                writer.WriteBoolean("reload", reload);
-                writer.WriteEndObject();
+                using (Utf8JsonWriter writer = new Utf8JsonWriter(stream))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("script", script);
+                    writer.WriteBoolean("execute", execute);
+                    writer.WriteBoolean("reload", reload);
+                    writer.WriteEndObject();
+                }
+
+                header = stream.ToArray();
             }
 
             int dataLength = Encoding.UTF8.GetByteCount(inputData);
-            byte[] message = ArrayPool<byte>.Shared.Rent(checked(8 + header.WrittenCount + dataLength));
+            byte[] message = ArrayPool<byte>.Shared.Rent(checked(8 + header.Length + dataLength));
 
             try
             {
-                BinaryPrimitives.WriteInt32BigEndian(message, header.WrittenCount);
-                header.WrittenSpan.CopyTo(message.AsSpan(4));
-                int offset = 4 + header.WrittenCount;
+                BinaryPrimitives.WriteInt32BigEndian(message, header.Length);
+                header.CopyTo(message, 4);
+                int offset = 4 + header.Length;
                 BinaryPrimitives.WriteInt32BigEndian(message.AsSpan(offset), dataLength);
                 Encoding.UTF8.GetBytes(inputData, 0, inputData.Length, message, offset + 4);
 
-                await _Input.WriteAsync(message.AsMemory(0, offset + 4 + dataLength)).ConfigureAwait(false);
+                await _Input.WriteAsync(message, 0, offset + 4 + dataLength).ConfigureAwait(false);
                 await _Input.FlushAsync().ConfigureAwait(false);
             }
             finally
@@ -259,12 +263,12 @@
         private async Task<byte[]> ReadFrameAsync()
         {
             byte[] length = new byte[4];
-            await _Output.ReadExactlyAsync(length).ConfigureAwait(false);
+            await Compatibility.ReadFullyAsync(_Output, length).ConfigureAwait(false);
             int count = BinaryPrimitives.ReadInt32BigEndian(length);
             if (count < 0) throw new IOException("The Python process sent a message that is too large.");
 
             byte[] data = new byte[count];
-            await _Output.ReadExactlyAsync(data).ConfigureAwait(false);
+            await Compatibility.ReadFullyAsync(_Output, data).ConfigureAwait(false);
             return data;
         }
 
@@ -284,9 +288,9 @@
         {
             try
             {
-                if (!_Process.HasExited) _Process.Kill(true);
+                if (!_Process.HasExited) Compatibility.KillTree(_Process);
             }
-            catch (Exception e) when (e is InvalidOperationException || e is Win32Exception || e is NotSupportedException || e is AggregateException)
+            catch (Exception e) when (e is InvalidOperationException || e is Win32Exception || e is NotSupportedException || e is AggregateException || e is TargetInvocationException)
             {
                 // Already gone, or never started.
             }

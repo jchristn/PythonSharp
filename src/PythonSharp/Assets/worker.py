@@ -140,6 +140,11 @@ def _main():
     scripts = _Scripts()
     _write_message(responses, {"ready": True, "version": sys.version.split()[0]}, b"")
 
+    # .NET Framework starts the input of a process with a byte order mark when the console uses UTF-8.  No length starts
+    # with these bytes, because it would be larger than a message can be.
+    if requests.peek(1)[:1] == b"\xef":
+        _read_exact(requests, 3)
+
     while True:
         header = json.loads(_read_frame(requests))
         data = _read_frame(requests)

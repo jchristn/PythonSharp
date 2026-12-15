@@ -1,14 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net8.0</TargetFramework>
+		<TargetFrameworks>net8.0;net10.0</TargetFrameworks>
 		<ImplicitUsings>disable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 
-	<ItemGroup>
+	<!-- LibraryFramework runs the suites against the build for another framework, for example -p:LibraryFramework=netstandard2.0 -->
+	<ItemGroup Condition="'$(LibraryFramework)' == ''">
 		<ProjectReference Include="..\PythonSharp\PythonSharp.csproj" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(LibraryFramework)' != ''">
+		<ProjectReference Include="..\PythonSharp\PythonSharp.csproj" SetTargetFramework="TargetFramework=$(LibraryFramework)" />
 	</ItemGroup>
 
 	<ItemGroup>
