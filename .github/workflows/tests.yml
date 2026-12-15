@@ -1,0 +1,48 @@
+name: Tests
+
+# Every push to every branch, and every pull request, runs the full suite on Linux, Windows, and macOS, because the
+# library starts shells and processes differently on each. Test.Xunit and Test.Nunit run the same descriptors, so they
+# are built but not run.
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Full suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore
+        run: dotnet restore src/PythonSharp.sln
+
+      - name: Build
+        run: dotnet build src/PythonSharp.sln --no-restore
+
+      - name: Run console tests
+        run: dotnet run --project src/Test.Automated --no-build -- --run-venv-execution --run-requirements --results results.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: results.json
+          if-no-files-found: warn

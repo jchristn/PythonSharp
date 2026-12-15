@@ -76,53 +76,30 @@
         /// </summary>
         public void InitializeVirtualEnvironment()
         {
-            string cmd = "";
-            int result = 0;
-
             if (String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
             {
                 Log(Severity.Debug, "no virtual environment path specified in python environment");
                 return;
             }
 
-            if (!Directory.Exists(_PythonEnvironment.VirtualEnvironmentPath))
+            string venvPython = VirtualEnvironmentExecutable();
+
+            if (!File.Exists(venvPython))
             {
-                Log(Severity.Info, "specified virtual environment path '" + _PythonEnvironment.VirtualEnvironmentPath + "' does not exist, creating");
+                Log(Severity.Info, "virtual environment interpreter '" + venvPython + "' does not exist, creating virtual environment");
 
-                Shelli shell = new Shelli();
+                string cmd = ShellQuote(_PythonEnvironment.PythonExecutable) + " -m venv " + ShellQuote(_PythonEnvironment.VirtualEnvironmentPath);
 
-                string pipReqCommand = BuildPipRequirementsCommand(_PythonEnvironment.RequirementsFile);
-                cmd = "";
-
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                if (!String.IsNullOrEmpty(_PythonEnvironment.RequirementsFile))
                 {
-                    cmd =
-                        PreparedPath(_PythonEnvironment.PythonExecutable) + " -m venv " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath) + " "
-                        + "&& " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath + "/scripts/activate") + " "
-                        + (!String.IsNullOrEmpty(pipReqCommand)
-                            ? "&& " + pipReqCommand + " "
-                            : "")
-                        + "&& " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath + "/scripts/deactivate");
-                }
-                else if (
-                    RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
-                    || RuntimeInformation.IsOSPlatform(OSPlatform.FreeBSD)
-                    || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-                {
-                    cmd =
-                        PreparedPath(_PythonEnvironment.PythonExecutable) + " -m venv " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath) + " "
-                        + "; source " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath + "/bin/activate") + " "
-                        + (!String.IsNullOrEmpty(pipReqCommand)
-                            ? "; " + pipReqCommand + " "
-                            : "")
-                        + "; deactivate";
-                }
-                else
-                {
-                    throw new Exception("Unable to determine operating system.");
+                    // The virtual environment's own interpreter runs pip, so packages are installed inside of it.
+                    cmd +=
+                        " && " + ShellQuote(venvPython) + " -m pip install "
+                        + (_PythonEnvironment.QuietRequirementsInstallation ? "-q " : "")
+                        + "-r " + ShellQuote(_PythonEnvironment.RequirementsFile);
                 }
 
-                result = shell.Go(cmd);
+                int result = BuildShell().Go(cmd);
                 _Logging.LogShellCommand(cmd, result);
 
                 if (result != 0)
@@ -187,78 +164,8 @@
             _Logging.Log(sev, msg);
         }
 
-        private int ExecuteShellCommand(string cmd)
+        private Shelli BuildShell()
         {
-            Shelli shelli = new Shelli();
-
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                shelli.WindowsShell = _PythonEnvironment.ShellCommandWindows;
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
-                || RuntimeInformation.IsOSPlatform(OSPlatform.FreeBSD)
-                || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                shelli.LinuxShell = _PythonEnvironment.ShellCommandLinux;
-            }
-            else
-            {
-                throw new Exception("Unable to determine operating system.");
-            }
-
-            _Logging.LogShellCommand("executing command: " + cmd);
-
-            int result = shelli.Go(cmd);
-
-            _Logging.LogShellCommand("command result: " + cmd, result);
-
-            return result;
-        }
-
-        private string PreparedPath(string path)
-        {
-            if (String.IsNullOrEmpty(path)) return path;
-
-            path = Path.GetFullPath(path);
-
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                if (path.Contains(" ")) path = "\"" + path + "\"";
-            }
-            else
-            {
-                if (path.Contains(" ")) path = path.Replace(" ", "\\ ");
-            }
-
-            return path;
-        }
-
-        private string BuildActivateCommand()
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                return PreparedPath(_PythonEnvironment.VirtualEnvironmentPath + "/scripts/activate");
-            }
-            else
-            {
-                return "source " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath + "/bin/activate");
-            }
-        }
-
-        private string BuildPipRequirementsCommand(string requirementsFile)
-        {
-            if (String.IsNullOrEmpty(requirementsFile)) return null;
-
-            return
-                PreparedPath(_PythonEnvironment.PipCommand) + " install "
-                + (_PythonEnvironment.QuietRequirementsInstallation ? "-q " : "")
-                + "-r " + Path.GetFullPath(_PythonEnvironment.RequirementsFile) + " ";
-        }
-
-        private PythonResult RunScriptFile(string scriptFile, string inputData, string contentType)
-        { 
-            #region Initialize-Shell
-
             Shelli shelli = new Shelli();
 
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -277,8 +184,43 @@
             }
             else
             {
-                throw new Exception("Unable to determine operating system.");
+                throw new PlatformNotSupportedException("Unable to determine operating system.");
             }
+
+            return shelli;
+        }
+
+        private string ShellQuote(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return path;
+
+            path = Path.GetFullPath(path);
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "\"" + path + "\"";
+            return "'" + path.Replace("'", "'\\''") + "'";
+        }
+
+        private string VirtualEnvironmentExecutable()
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return Path.Combine(_PythonEnvironment.VirtualEnvironmentPath, "Scripts", "python.exe");
+
+            return Path.Combine(_PythonEnvironment.VirtualEnvironmentPath, "bin", "python");
+        }
+
+        private string BuildActivateCommand()
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return ShellQuote(Path.Combine(_PythonEnvironment.VirtualEnvironmentPath, "Scripts", "activate"));
+
+            return "source " + ShellQuote(Path.Combine(_PythonEnvironment.VirtualEnvironmentPath, "bin", "activate"));
+        }
+
+        private PythonResult RunScriptFile(string scriptFile, string inputData, string contentType)
+        { 
+            #region Initialize-Shell
+
+            Shelli shelli = BuildShell();
 
             StringBuilder sbOutput = new StringBuilder();
             StringBuilder sbError = new StringBuilder();
@@ -293,7 +235,7 @@
             string guid = Guid.NewGuid().ToString();
             _Logging.Log(Severity.Debug, "executing script using GUID " + guid);
 
-            string userScriptFilename = PreparedPath(Path.Combine(_PythonEnvironment.ScriptPath, scriptFile));
+            string userScriptFilename = Path.GetFullPath(Path.Combine(_PythonEnvironment.ScriptPath ?? "", scriptFile));
             string[] userScriptLines = File.ReadAllLines(userScriptFilename);
             if (userScriptLines == null || userScriptLines.Length < 1)
             {
@@ -301,11 +243,15 @@
                 throw new InvalidOperationException("No contents found in script file '" + userScriptFilename + "'.");
             }
 
-            string masterScriptFilename = PreparedPath(Path.Combine(_PythonEnvironment.ScriptPath, guid + ".py"));
-            string masterScriptResultFilename = PreparedPath(Path.Combine(_PythonEnvironment.ScriptPath, guid + ".resp"));
+            string workingDirectory = Path.GetFullPath(String.IsNullOrEmpty(_PythonEnvironment.ScriptPath) ? "." : _PythonEnvironment.ScriptPath);
+            string masterScriptFilename = Path.Combine(workingDirectory, guid + ".py");
+            string masterScriptInputFilename = Path.Combine(workingDirectory, guid + ".req");
+            string masterScriptResultFilename = Path.Combine(workingDirectory, guid + ".resp");
 
             string masterScript =
                 "import json" + Environment.NewLine
+                + "import os" + Environment.NewLine
+                + "_base_path = os.path.splitext(os.path.abspath(__file__))[0]" + Environment.NewLine
                 + Environment.NewLine
                 + "# Begin user code" + Environment.NewLine
                 + Environment.NewLine;
@@ -317,16 +263,14 @@
                 Environment.NewLine
                 + "# End user code" + Environment.NewLine
                 + Environment.NewLine
-                + "_req_obj   = json.loads('" + inputData.Replace("'", "\\'") + "')" + Environment.NewLine
+                + "with open(_base_path + '.req', 'r', encoding='utf-8') as _in_file:" + Environment.NewLine
+                + "    _req_obj = json.loads(_in_file.read())" + Environment.NewLine
                 + "_resp_obj  = process(_req_obj)" + Environment.NewLine
-                + "_out_file  = open('" + masterScriptResultFilename.Replace("\\", "\\\\") + "', 'w')" + Environment.NewLine
-                + "_out_file.write(json.dumps(_resp_obj))" + Environment.NewLine;
+                + "with open(_base_path + '.resp', 'w', encoding='utf-8') as _out_file:" + Environment.NewLine
+                + "    _out_file.write(json.dumps(_resp_obj))" + Environment.NewLine;
 
             if (_PythonEnvironment.DisplayFullScript)
                 _Logging.Log(Severity.Debug, "executing master script:" + Environment.NewLine + masterScript);
-
-            File.WriteAllBytes(masterScriptFilename, Encoding.UTF8.GetBytes(masterScript));
-            _Logging.Log(Severity.Debug, "wrote master script to " + masterScriptFilename);
 
             #endregion
 
@@ -334,53 +278,33 @@
 
             List<string> cmdEntriesList = new List<string>();
             
+            string executable = _PythonEnvironment.PythonExecutable;
+
             if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
             {
-                cmdEntriesList.Add("cd " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath));
-                cmdEntriesList.Add(PreparedPath(_PythonEnvironment.PythonExecutable) + " -m venv " + PreparedPath(_PythonEnvironment.VirtualEnvironmentPath));
+                executable = VirtualEnvironmentExecutable();
                 cmdEntriesList.Add(BuildActivateCommand());
             }
 
             if (_PythonEnvironment.DisplayPipPackages)
-                cmdEntriesList.Add(PreparedPath(_PythonEnvironment.PipCommand) + " list");
+                cmdEntriesList.Add(ShellQuote(executable) + " -m pip list");
 
-            cmdEntriesList.Add("cd " + PreparedPath(_PythonEnvironment.ScriptPath));
-            cmdEntriesList.Add(PreparedPath(_PythonEnvironment.PythonExecutable) + " " + masterScriptFilename);
+            cmdEntriesList.Add("cd " + ShellQuote(workingDirectory));
+            cmdEntriesList.Add(ShellQuote(executable) + " " + guid + ".py");
 
-            if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
-                cmdEntriesList.Add("deactivate");
-
-            string[] cmdEntriesArray = cmdEntriesList.ToArray();
-            string cmd = "";
-
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                for (int i = 0; i < cmdEntriesArray.Length; i++)
-                {
-                    if (i == 0) cmd += cmdEntriesArray[i] + " ";
-                    else cmd += "&& " + cmdEntriesArray[i] + " ";
-                }
-            }
-            else if (
-                RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
-                || RuntimeInformation.IsOSPlatform(OSPlatform.FreeBSD)
-                || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                for (int i = 0; i < cmdEntriesArray.Length; i++)
-                {
-                    if (i == 0) cmd += cmdEntriesArray[i] + " ";
-                    else cmd += "; " + cmdEntriesArray[i] + " ";
-                }
-            }
-            else
-            {
-                throw new Exception("Unable to determine operating system.");
-            }
+            // Every command must succeed for the next to run, so the exit code is the script's.
+            string cmd = String.Join(" && ", cmdEntriesList);
 
             PythonResult result = new PythonResult();
 
             try
             {
+                // Input is handed over as a file, never as part of the generated source, so its content
+                // cannot change what the script does.
+                File.WriteAllBytes(masterScriptInputFilename, Encoding.UTF8.GetBytes(inputData));
+                File.WriteAllBytes(masterScriptFilename, Encoding.UTF8.GetBytes(masterScript));
+                _Logging.Log(Severity.Debug, "wrote master script to " + masterScriptFilename);
+
                 _Logging.LogShellCommand(cmd);
 
                 result.Result = shelli.Go(cmd);
@@ -391,16 +315,10 @@
                 result.ConsoleOutput = sbOutput.ToString();
                 result.ErrorOutput = sbError.ToString();
 
-                _Logging.Log(Severity.Debug, "cleaning up script file " + masterScriptFilename);
-                File.Delete(masterScriptFilename);
-
                 if (File.Exists(masterScriptResultFilename))
                 {
                     _Logging.Log(Severity.Debug, "reading result from " + masterScriptResultFilename);
                     result.Data = File.ReadAllText(masterScriptResultFilename);
-
-                    _Logging.Log(Severity.Debug, "cleaning up result file " + masterScriptResultFilename);
-                    File.Delete(masterScriptResultFilename);
                 }
 
                 return result;
@@ -418,9 +336,24 @@
             }
             finally
             {
+                DeleteTemporaryFile(masterScriptFilename);
+                DeleteTemporaryFile(masterScriptInputFilename);
+                DeleteTemporaryFile(masterScriptResultFilename);
             }
 
             #endregion
+        }
+
+        private void DeleteTemporaryFile(string filename)
+        {
+            try
+            {
+                if (File.Exists(filename)) File.Delete(filename);
+            }
+            catch (IOException e)
+            {
+                _Logging.Log(Severity.Warn, "unable to delete temporary file " + filename + ": " + e.Message);
+            }
         }
 
         #endregion

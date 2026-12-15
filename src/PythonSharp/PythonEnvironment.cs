@@ -13,7 +13,7 @@
 
         /// <summary>
         /// Provide the full path to the Python executable.  Provide a full path and filename.
-        /// When a virtual environment is specified, upon successful initialization, this variable will be changed to the executable containing within the virtual environment.
+        /// When a virtual environment is specified, this executable creates it, and scripts run with the interpreter inside of the virtual environment.
         /// </summary>
         public string PythonExecutable
         {
@@ -33,7 +33,7 @@
 
         /// <summary>
         /// Provide the full path to the pip executable.  Provide a full path and filename.
-        /// When a virtual environment is specified, upon successful initialization, this variable will be changed to the executable containing within the virtual environment.
+        /// This value is retained for compatibility and is not used: pip runs as a module of the interpreter that runs the script.
         /// </summary>
         public string PipCommand
         {
@@ -88,7 +88,7 @@
         }
 
         /// <summary>
-        /// Requirements file.
+        /// Requirements file, installed when the virtual environment is created.  It has no effect without a virtual environment.
         /// </summary>
         public string RequirementsFile
         {

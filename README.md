@@ -12,10 +12,6 @@ Why not just use [pythonnet](https://github.com/pythonnet/pythonnet)?  Pythonnet
 
 If you have any issues or feedback, please file an issue here in Github. We'd love to have you help by contributing code for new features, optimization to the existing codebase, ideas for future releases, or fixes!
 
-## New in v1.0.x
-
-- Initial release
-
 ## Example Project
 
 Refer to the ```Test``` project for exercising the library.  Create one instance of the `PythonRunner` class for each separate invocation.
@@ -55,21 +51,22 @@ PythonResult result = runner.RunScript("script.py", "{ \"hello\": \"world\" }");
 
 ## How Does it Work?
 
-PythonSharp uses the [Shelli](https://github.com/jchristn/Shelli) library to invoke shell commands.  Under the hood, shell commands are issued when necessary to create virtual environments, install requirements (inside or outside of a virtual environment), enter and exit virtual environments, and to invoke scripts.
+PythonSharp uses the [Shelli](https://github.com/jchristn/Shelli) library to invoke shell commands.  Under the hood, shell commands create the virtual environment when you name one, install its requirements, and run your script.
 
 User scripts should be implemented with a `def process(req):` method.  The input `req` is a dictionary, and the output of this method must also be a dictionary.
 
-Internally, a `Guid` is assigned for each invocation of a script.  This serves as an identifier for temporary files that are created during execution:
-- A wrapper script, which encapsulates the user script
-- An output file, containing a JSON representation of the dictionary response from the user script
+Each call is assigned a `Guid` that names three temporary files in the script path:
+- `[Guid].py`, a wrapper that contains your script
+- `[Guid].req`, the input data exactly as you passed it to `RunScript`
+- `[Guid].resp`, the JSON your function returned
 
-The wrapper script is lightweight, and only serves to deserialize the input data supplied to `runner.RunScript` into a dictionary, and, to serialize the output data from the user function into a JSON object.  The user script is imported into the wrapper script, and saved as a temporary file called `[Guid].py`.  This file is deleted after execution.
+All three are deleted when the call finishes, whether or not the script succeeded.  The process needs permission to write to the script path.
 
-The result value is stored in a file called `[Guid].resp` on the filesystem, and PythonSharp will read this file to obtain the results and then delete it.
-
-The wrapper script, with a simple `def process(req):` integrated within, looks as follows when calling `runner.RunScript("script.py", "{ \"hello\": \"world\" }");`:
+The wrapper deserializes the input into a dictionary, calls your function, and serializes the result.  With a simple `def process(req):`, it looks as follows when calling `runner.RunScript("script.py", "{ \"hello\": \"world\" }");`:
 ```python
 import json
+import os
+_base_path = os.path.splitext(os.path.abspath(__file__))[0]
 
 # Begin user code
 
@@ -79,26 +76,36 @@ def process(req):
 
 # End user code
 
-_req_obj   = json.loads('{ "hello": "world" }')
+with open(_base_path + '.req', 'r', encoding='utf-8') as _in_file:
+    _req_obj = json.loads(_in_file.read())
 _resp_obj  = process(_req_obj)
-_out_file  = open('9f786ef-7690-4024-8ec0-e5d699246527.resp', 'w')
-_out_file.write(json.dumps(_resp_obj))
+with open(_base_path + '.resp', 'w', encoding='utf-8') as _out_file:
+    _out_file.write(json.dumps(_resp_obj))
 ```
+
+Input data is read from a file and never becomes part of the generated source, so it is safe to pass values you do not control.  Versions 1.0.0 through 1.0.3 placed the input inside the source, where a crafted value could change other values in `req`; upgrade if your input comes from outside your application.
+
+## Virtual Environments
+
+Set `VirtualEnvironmentPath` to run scripts in a virtual environment.  If it does not exist, the first call creates it with `PythonExecutable` and installs `RequirementsFile` (if set) into it.  Later calls use it as it is: delete the directory to install changed requirements.  Scripts run with the virtual environment's own interpreter.
+
+`RequirementsFile` applies only to a virtual environment.  Without one, install packages into your Python installation yourself.
 
 ## User Script Requirements
 
 - User scripts must implement a method `def process(req):` as the entrypoint for their code
 - The input variable `req` to this method is a dictionary (deserialized from the JSON string supplied when invoking `runner.RunScript`)
 - The `def process(req):` method should return a dictionary
+- If the script raises an exception, `Success` is `false`, `Result` is not zero, and `ErrorOutput` holds the traceback
 
 ## Testing
 
 PythonSharp uses [Touchstone](https://www.nuget.org/packages/Touchstone.Core) to define its test cases once and execute them through multiple runners.  The test projects live under `src`:
 
-- **Test.Shared** — the single source of truth.  All test suites (`PythonSharpTestSuites`) are defined here as runner-agnostic Touchstone descriptors covering `PythonEnvironment`, `PythonResult`, `LoggingSettings`, and `PythonRunner`, in both positive and negative cases.
-- **Test.Automated** — a console host that executes the shared suites through the Touchstone CLI runner.
-- **Test.Xunit** — executes the shared suites via `dotnet test` using the Touchstone xUnit adapter.
-- **Test.Nunit** — executes the shared suites via `dotnet test` using the Touchstone NUnit adapter.
+- **Test.Shared**: the single source of truth.  All test suites (`PythonSharpTestSuites`) are defined here as runner-agnostic Touchstone descriptors covering `PythonEnvironment`, `PythonResult`, `LoggingSettings`, and `PythonRunner`, in both positive and negative cases.
+- **Test.Automated**: a console host that executes the shared suites through the Touchstone CLI runner.
+- **Test.Xunit**: executes the shared suites via `dotnet test` using the Touchstone xUnit adapter.
+- **Test.Nunit**: executes the shared suites via `dotnet test` using the Touchstone NUnit adapter.
 
 The `Test` project remains an interactive console for manually exercising the library against your own scripts.
 

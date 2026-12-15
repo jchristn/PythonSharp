@@ -3,6 +3,7 @@ namespace Test.Shared
     using System;
     using System.IO;
     using System.Runtime.InteropServices;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PythonSharp;
@@ -22,6 +23,8 @@ namespace Test.Shared
                     VenvCase(settings, suiteId, "CreatesVirtualEnvironment", "InitializeVirtualEnvironment creates a usable virtual environment", TestVenvCreation),
                     VenvCase(settings, suiteId, "CreationIsIdempotent", "InitializeVirtualEnvironment is idempotent when the environment already exists", TestVenvIdempotent),
                     VenvExecutionCase(settings, suiteId, "ExecutesScriptWithinVirtualEnvironment", "RunScript executes a script with a configured virtual environment", TestVenvExecuteScript),
+                    VenvCase(settings, suiteId, "UsesVirtualEnvironmentInterpreter", "RunScript runs the virtual environment's own interpreter", TestVenvInterpreter),
+                    VenvCase(settings, suiteId, "FailureReportedWithinVirtualEnvironment", "A raised exception inside a virtual environment yields a failed result", TestVenvFailure),
                     RequirementsCase(settings, suiteId, "InstallsRequirements", "InitializeVirtualEnvironment installs a requirements file", TestRequirementsInstall)
                 });
         }
@@ -120,6 +123,37 @@ namespace Test.Shared
             });
         }
 
+        private static Task TestVenvInterpreter(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("prefix.py", "import sys\ndef process(req):\n    return {\"isolated\": sys.prefix != sys.base_prefix}\n");
+                PythonEnvironment env = context.BuildEnvironment(virtualEnvironmentPath: context.PathIn("my venv"));
+
+                PythonResult result = context.BuildRunner(env).RunScript(script, "{}");
+
+                AssertSuccess(result, "venv interpreter");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertTrue(doc.RootElement.GetProperty("isolated").GetBoolean(), "the script should run inside the virtual environment");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestVenvFailure(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("raise.py", RaiseScript);
+                PythonEnvironment env = context.BuildEnvironment(virtualEnvironmentPath: context.PathIn("venv"));
+
+                PythonResult result = context.BuildRunner(env).RunScript(script, "{}");
+
+                AssertFalse(result.Success, "a raised exception inside a virtual environment should produce a failed result");
+                AssertFalse(result.Result == 0, "a raised exception inside a virtual environment should produce a non-zero result");
+                return Task.CompletedTask;
+            });
+        }
+
         private static Task TestRequirementsInstall(CancellationToken ct)
         {
             return PythonSharpTestContext.RunAsync(context =>
@@ -134,9 +168,11 @@ namespace Test.Shared
                     setPipCommand: true);
 
                 PythonRunner runner = context.BuildRunner(env);
-                runner.InitializeVirtualEnvironment();
+                string script = context.WriteScript("usesix.py", "import six\ndef process(req):\n    return {\"version\": six.__version__}\n");
 
-                AssertTrue(Directory.Exists(env.VirtualEnvironmentPath), "virtual environment directory should exist after requirements installation");
+                PythonResult result = runner.RunScript(script, "{}");
+
+                AssertSuccess(result, "script that imports an installed requirement");
                 return Task.CompletedTask;
             });
         }

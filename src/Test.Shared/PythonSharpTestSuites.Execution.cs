@@ -1,6 +1,8 @@
 namespace Test.Shared
 {
     using System;
+    using System.Collections.Generic;
+    using System.IO;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
@@ -35,6 +37,12 @@ namespace Test.Shared
             "def process(req):\n" +
             "    return [1, 2, 3]\n";
 
+        private const string ChangeDirectoryScript =
+            "import os, tempfile\n" +
+            "def process(req):\n" +
+            "    os.chdir(tempfile.gettempdir())\n" +
+            "    return req\n";
+
         private static TestSuiteDescriptor BuildExecutionSuite(PythonSharpTestSettings settings)
         {
             string suiteId = "PythonExecution";
@@ -50,12 +58,17 @@ namespace Test.Shared
                     PythonCase(settings, suiteId, "EmptyObjectInput", "RunScript round-trips an empty JSON object", TestEmptyObjectInput),
                     PythonCase(settings, suiteId, "NestedJsonInput", "RunScript round-trips nested JSON structures", TestNestedJsonInput),
                     PythonCase(settings, suiteId, "CustomContentType", "RunScript honors a caller-supplied content type", TestCustomContentType),
-                    PythonCase(settings, suiteId, "SingleQuoteInputEscaped", "RunScript escapes single quotes embedded in input data", TestSingleQuoteInput),
+                    PythonCase(settings, suiteId, "SingleQuoteInputEscaped", "RunScript round-trips single quotes embedded in input data", TestSingleQuoteInput),
                     PythonCase(settings, suiteId, "UnicodeInputRoundTrip", "RunScript round-trips non-ASCII input data", TestUnicodeInput),
                     PythonCase(settings, suiteId, "NonObjectReturn", "RunScript serializes a non-object (list) return value", TestNonObjectReturn),
                     PythonCase(settings, suiteId, "ProcessRaisesHandledGracefully", "A raised Python exception yields a failed result rather than throwing", TestProcessRaises),
                     PythonCase(settings, suiteId, "MissingProcessHandledGracefully", "A script without process() yields a failed result", TestMissingProcess),
-                    PythonCase(settings, suiteId, "EmptyInputHandledGracefully", "Null/empty input data yields a failed result rather than throwing", TestEmptyInput)
+                    PythonCase(settings, suiteId, "EmptyInputHandledGracefully", "Null/empty input data yields a failed result rather than throwing", TestEmptyInput),
+                    PythonCase(settings, suiteId, "SpecialCharactersRoundTrip", "RunScript round-trips double quotes, backslashes, and control characters", TestSpecialCharacters),
+                    PythonCase(settings, suiteId, "InputIsNeverCode", "Crafted input values cannot add properties or run code", TestInputIsNeverCode),
+                    PythonCase(settings, suiteId, "ScriptPathWithSpecialCharacters", "RunScript works when the script path contains spaces and an apostrophe", TestScriptPathWithSpecialCharacters),
+                    PythonCase(settings, suiteId, "WorkingDirectoryChange", "RunScript returns data when user code changes the working directory", TestWorkingDirectoryChange),
+                    PythonCase(settings, suiteId, "TemporaryFilesRemoved", "RunScript leaves no temporary files after success or failure", TestTemporaryFilesRemoved)
                 });
         }
 
@@ -177,13 +190,11 @@ namespace Test.Shared
                 string script = context.WriteScript("echo.py", EchoScript);
                 PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
 
-                // The runner escapes single quotes before embedding the payload in the generated
-                // Python source; the apostrophe must survive the round-trip intact.
                 PythonResult result = runner.RunScript(script, "{\"name\": \"O'Brien\"}");
 
                 AssertSuccess(result, "single quote");
                 using JsonDocument doc = JsonDocument.Parse(result.Data!);
-                AssertEqual("O'Brien", doc.RootElement.GetProperty("name").GetString(), "escaped single-quote value");
+                AssertEqual("O'Brien", doc.RootElement.GetProperty("name").GetString(), "single-quote value");
                 return Task.CompletedTask;
             });
         }
@@ -269,6 +280,100 @@ namespace Test.Shared
                 AssertNotNull(result, "result");
                 AssertFalse(result.Success, "empty input should produce a failed result");
                 AssertNotNullOrEmpty(result.ErrorOutput, "error output for empty input");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestSpecialCharacters(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+                string value = "say \"hi\" \\ back\\\\slash \\n 'single' \\' \r\n\t end";
+
+                Dictionary<string, string> input = new Dictionary<string, string> { { "value", value } };
+                PythonResult result = runner.RunScript(script, JsonSerializer.Serialize(input));
+
+                AssertSuccess(result, "special characters");
+                using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                AssertEqual(value, doc.RootElement.GetProperty("value").GetString(), "special character value");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestInputIsNeverCode(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("echo.py", EchoScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+                string marker = context.PathIn("injected.txt");
+
+                string[] values = new string[]
+                {
+                    "x\", \"identity\": \"admin",
+                    "')\nopen('" + marker.Replace("\\", "/") + "', 'w').write('x')\n#",
+                    "\\') or open('" + marker.Replace("\\", "/") + "', 'w') or ('"
+                };
+
+                foreach (string value in values)
+                {
+                    Dictionary<string, string> input = new Dictionary<string, string> { { "identity", "guest" }, { "agent", value } };
+                    PythonResult result = runner.RunScript(script, JsonSerializer.Serialize(input));
+
+                    AssertSuccess(result, "crafted input");
+                    using JsonDocument doc = JsonDocument.Parse(result.Data!);
+                    AssertEqual("guest", doc.RootElement.GetProperty("identity").GetString(), "identity");
+                    AssertEqual(value, doc.RootElement.GetProperty("agent").GetString(), "crafted value");
+                }
+
+                AssertFalse(File.Exists(marker), "input must never be executed");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestScriptPathWithSpecialCharacters(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string directory = context.PathIn("my script's folder");
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(Path.Combine(directory, "echo.py"), EchoScript);
+
+                PythonEnvironment env = context.BuildEnvironment();
+                env.ScriptPath = directory;
+                PythonResult result = context.BuildRunner(env).RunScript("echo.py", "{\"a\": 1}");
+
+                AssertSuccess(result, "script path with special characters");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestWorkingDirectoryChange(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string script = context.WriteScript("chdir.py", ChangeDirectoryScript);
+                PythonResult result = context.BuildRunner(context.BuildEnvironment()).RunScript(script, "{\"a\": 1}");
+
+                AssertSuccess(result, "working directory change");
+                return Task.CompletedTask;
+            });
+        }
+
+        private static Task TestTemporaryFilesRemoved(CancellationToken ct)
+        {
+            return PythonSharpTestContext.RunAsync(context =>
+            {
+                string echo = context.WriteScript("echo.py", EchoScript);
+                string raise = context.WriteScript("raise.py", RaiseScript);
+                PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
+
+                runner.RunScript(echo, "{\"a\": 1}");
+                runner.RunScript(raise, "{\"a\": 1}");
+
+                AssertEqual(2, Directory.GetFiles(context.WorkingDirectory).Length, "files left in the script path");
                 return Task.CompletedTask;
             });
         }
