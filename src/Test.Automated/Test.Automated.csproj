@@ -6,6 +6,8 @@
 		<ImplicitUsings>disable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
+		<!-- Each build of the library gets its own output: copies of the same size and time are otherwise taken for unchanged. -->
+		<OutputPath Condition="'$(LibraryFramework)' != ''">bin\$(LibraryFramework)\</OutputPath>
 	</PropertyGroup>
 
 	<ItemGroup>
