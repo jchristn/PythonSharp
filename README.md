@@ -22,9 +22,8 @@ using PythonSharp;
 // Create the environment object.
 PythonEnvironment env = new PythonEnvironment();
 
-// Set the base executable and pip command.
+// Set the base executable.
 env.PythonExecutable = "C:\\Program Files\\Python312\\python.exe";
-env.PipCommand = "C:\\Program Files\\Python312\\Scripts\\pip.exe";
 
 // Set up the virtual environment, or skip.  If it does not exist, PythonSharp will create it.
 env.VirtualEnvironmentPath = "./myscripts/venv/";
