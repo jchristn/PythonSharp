@@ -1,9 +1,9 @@
 namespace Test.Shared
 {
     using System;
-    using System.Collections.Generic;
     using System.IO;
     using System.Text.Json;
+    using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
     using PythonSharp;
@@ -292,8 +292,8 @@ namespace Test.Shared
                 PythonRunner runner = context.BuildRunner(context.BuildEnvironment());
                 string value = "say \"hi\" \\ back\\\\slash \\n 'single' \\' \r\n\t end";
 
-                Dictionary<string, string> input = new Dictionary<string, string> { { "value", value } };
-                PythonResult result = runner.RunScript(script, JsonSerializer.Serialize(input));
+                JsonObject input = new JsonObject { ["value"] = value };
+                PythonResult result = runner.RunScript(script, input.ToJsonString());
 
                 AssertSuccess(result, "special characters");
                 using JsonDocument doc = JsonDocument.Parse(result.Data!);
@@ -319,8 +319,8 @@ namespace Test.Shared
 
                 foreach (string value in values)
                 {
-                    Dictionary<string, string> input = new Dictionary<string, string> { { "identity", "guest" }, { "agent", value } };
-                    PythonResult result = runner.RunScript(script, JsonSerializer.Serialize(input));
+                    JsonObject input = new JsonObject { ["identity"] = "guest", ["agent"] = value };
+                    PythonResult result = runner.RunScript(script, input.ToJsonString());
 
                     AssertSuccess(result, "crafted input");
                     using JsonDocument doc = JsonDocument.Parse(result.Data!);

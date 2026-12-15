@@ -1,6 +1,7 @@
 ﻿namespace PythonSharp
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Runtime.InteropServices;
 
@@ -14,6 +15,7 @@
         /// <summary>
         /// Provide the full path to the Python executable.  Provide a full path and filename.
         /// When a virtual environment is specified, this executable creates it, and scripts run with the interpreter inside of the virtual environment.
+        /// When null (the default), the first python3 or python found in the PATH environment variable is used.
         /// </summary>
         public string PythonExecutable
         {
@@ -183,9 +185,66 @@
         public bool QuietRequirementsInstallation { get; set; } = true;
 
         /// <summary>
-        /// Execution mode.
+        /// Execution mode.  Default is Filesystem.
         /// </summary>
         public ExecutionModeEnum ExecutionMode { get; set; } = ExecutionModeEnum.Filesystem;
+
+        /// <summary>
+        /// Number of Python processes to keep running, which is also the number of scripts that can run at the same time.  Further calls wait.
+        /// Applies to the Worker execution mode.  Default is 4, minimum is 1, maximum is 256.
+        /// </summary>
+        public int WorkerCount
+        {
+            get
+            {
+                return _WorkerCount;
+            }
+            set
+            {
+                if (value < 1 || value > 256) throw new ArgumentOutOfRangeException(nameof(WorkerCount));
+                _WorkerCount = value;
+            }
+        }
+
+        /// <summary>
+        /// Maximum time in milliseconds for a call, including the time spent waiting for a free worker.  A script that is still running is stopped, along with its worker.
+        /// Applies to the Worker execution mode.  Default is 30000.  Use 0 for no limit.
+        /// </summary>
+        public int TimeoutMs
+        {
+            get
+            {
+                return _TimeoutMs;
+            }
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(TimeoutMs));
+                _TimeoutMs = value;
+            }
+        }
+
+        /// <summary>
+        /// Boolean indicating whether or not a script is loaded again when its file changes.  Modules imported by the script are not checked.
+        /// Applies to the Worker execution mode.  Default is true.
+        /// </summary>
+        public bool ReloadOnChange { get; set; } = true;
+
+        /// <summary>
+        /// Environment variables to set for Python, in addition to those of the current process.  A null value removes a variable.
+        /// Applies to the Worker execution mode.
+        /// </summary>
+        public Dictionary<string, string> EnvironmentVariables
+        {
+            get
+            {
+                return _EnvironmentVariables;
+            }
+            set
+            {
+                if (value == null) value = new Dictionary<string, string>();
+                _EnvironmentVariables = value;
+            }
+        }
 
         /// <summary>
         /// Boolean indicating whether or not pip packages should be output to the console before running.
@@ -209,6 +268,9 @@
         private string _ShellCommandWindows = "cmd.exe";
         private string _ShellCommandLinux = "bash";
         private string _ShellCommandMac = "bash";
+        private int _WorkerCount = 4;
+        private int _TimeoutMs = 30000;
+        private Dictionary<string, string> _EnvironmentVariables = new Dictionary<string, string>();
 
         #endregion
 
@@ -225,6 +287,52 @@
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Find the Python executable in the PATH environment variable.
+        /// </summary>
+        /// <returns>Full path and filename of the first python3 or python found, or null if there is none.</returns>
+        public static string FindPythonExecutable()
+        {
+            string path = Environment.GetEnvironmentVariable("PATH");
+            if (String.IsNullOrEmpty(path)) return null;
+
+            string[] names = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? new string[] { "python.exe", "python3.exe" }
+                : new string[] { "python3", "python" };
+
+            foreach (string directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                foreach (string name in names)
+                {
+                    string candidate = Path.Combine(directory.Trim().Trim('"'), name);
+                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+                }
+            }
+
+            return null;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        internal string ResolveExecutable()
+        {
+            string executable = _PythonExecutable ?? FindPythonExecutable();
+            if (String.IsNullOrEmpty(executable))
+                throw new InvalidOperationException("No Python executable is configured, and neither python3 nor python was found in the PATH environment variable.");
+
+            return executable;
+        }
+
+        internal string ResolveVirtualEnvironmentExecutable()
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return Path.Combine(_VirtualEnvironmentPath, "Scripts", "python.exe");
+
+            return Path.Combine(_VirtualEnvironmentPath, "bin", "python");
+        }
 
         #endregion
 

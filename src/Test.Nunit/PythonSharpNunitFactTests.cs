@@ -11,7 +11,7 @@ namespace Test.Nunit
     /// NUnit host for all shared PythonSharp Touchstone suites.
     /// </summary>
     [TestFixture]
-    public sealed class PythonSharpNunitFactTests : TouchstoneNunitBase
+    public sealed class PythonSharpNunitFactTests : TouchstoneNunitFactBase
     {
         /// <summary>
         /// Shared PythonSharp test suites.

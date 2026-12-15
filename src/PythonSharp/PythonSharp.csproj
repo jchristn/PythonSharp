@@ -2,8 +2,8 @@
 
 	<PropertyGroup>
 		<TargetFramework>net8.0</TargetFramework>
-		<Version>1.0.4</Version>
-		<AssemblyVersion>1.0.4</AssemblyVersion>
+		<Version>1.1.0</Version>
+		<AssemblyVersion>1.1.0</AssemblyVersion>
 		<ApplicationIcon>logo.ico</ApplicationIcon>
 		<GenerateDocumentationFile>True</GenerateDocumentationFile>
 		<DocumentationFile>PythonSharp.xml</DocumentationFile>
@@ -17,12 +17,17 @@
 		<RepositoryUrl>https://github.com/jchristn/pythonsharp</RepositoryUrl>
 		<RepositoryType>github</RepositoryType>
 		<PackageTags>python virtual environment script</PackageTags>
-		<PackageReleaseNotes>Security fix: input data is never placed in the generated Python source. Scripts and requirements use the virtual environment's own interpreter. See CHANGELOG.md.</PackageReleaseNotes>
+		<PackageReleaseNotes>Worker execution mode: Python stays running between calls, with a worker pool, time limits, RunScriptAsync, and script reload. See CHANGELOG.md.</PackageReleaseNotes>
 		<PackageLicenseFile>LICENSE.md</PackageLicenseFile>
+		<IsAotCompatible>true</IsAotCompatible>
 		<IncludeSymbols>True</IncludeSymbols>
 		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 	</PropertyGroup>
+
+	<ItemGroup>
+	  <EmbeddedResource Include="Assets\worker.py" LogicalName="PythonSharp.worker.py" />
+	</ItemGroup>
 
 	<ItemGroup>
 	  <Content Include="logo.ico" />

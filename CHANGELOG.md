@@ -2,6 +2,19 @@
 
 ## Current Version
 
+v1.1.0
+
+- `Worker` execution mode: Python processes stay running between calls, so a call takes a fraction of a millisecond instead of the time to start a shell and Python.  `Filesystem` remains the default
+- `WorkerCount`, `TimeoutMs`, `ReloadOnChange`, and `EnvironmentVariables` settings for the new mode
+- `PythonRunner.RunScriptAsync` with cancellation, for every execution mode
+- `PythonRunner.StartAsync`, `LoadScriptAsync`, and `InterpreterVersion` for the new mode
+- `PythonRunner` implements `IDisposable`.  Existing code that never uses the new mode does not need to dispose it
+- `PythonExecutable` is optional: when it is not set, the first `python3` or `python` found in PATH is used.  `PythonEnvironment.FindPythonExecutable` returns it
+- Virtual environments are created once when several calls start at the same time
+- Native AOT is supported and tested
+
+## Previous Versions
+
 v1.0.4
 
 - Security: input data is passed to the script in a file instead of inside the generated Python source.  Before, a value containing a double quote could change other values in the request, and double quotes, backslashes, and line breaks made the call fail
@@ -11,8 +24,6 @@ v1.0.4
 - An existing virtual environment is no longer rebuilt on every call, which saves about a second each time
 - Temporary files are removed when a call fails
 - Tests run on Linux, Windows, and macOS for every commit
-
-## Previous Versions
 
 v1.0.3
 

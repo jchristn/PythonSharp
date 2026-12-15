@@ -11,7 +11,12 @@
         </member>
         <member name="F:PythonSharp.ExecutionModeEnum.Filesystem">
             <summary>
-            Execute using the filesystem.
+            Execute using the filesystem.  Every call starts a shell and a Python process.
+            </summary>
+        </member>
+        <member name="F:PythonSharp.ExecutionModeEnum.Worker">
+            <summary>
+            Execute in Python processes that stay running and serve many calls.
             </summary>
         </member>
         <member name="T:PythonSharp.LoggingSettings">
@@ -77,6 +82,7 @@
             <summary>
             Provide the full path to the Python executable.  Provide a full path and filename.
             When a virtual environment is specified, this executable creates it, and scripts run with the interpreter inside of the virtual environment.
+            When null (the default), the first python3 or python found in the PATH environment variable is used.
             </summary>
         </member>
         <member name="P:PythonSharp.PythonEnvironment.PipCommand">
@@ -132,7 +138,31 @@
         </member>
         <member name="P:PythonSharp.PythonEnvironment.ExecutionMode">
             <summary>
-            Execution mode.
+            Execution mode.  Default is Filesystem.
+            </summary>
+        </member>
+        <member name="P:PythonSharp.PythonEnvironment.WorkerCount">
+            <summary>
+            Number of Python processes to keep running, which is also the number of scripts that can run at the same time.  Further calls wait.
+            Applies to the Worker execution mode.  Default is 4, minimum is 1, maximum is 256.
+            </summary>
+        </member>
+        <member name="P:PythonSharp.PythonEnvironment.TimeoutMs">
+            <summary>
+            Maximum time in milliseconds for a call, including the time spent waiting for a free worker.  A script that is still running is stopped, along with its worker.
+            Applies to the Worker execution mode.  Default is 30000.  Use 0 for no limit.
+            </summary>
+        </member>
+        <member name="P:PythonSharp.PythonEnvironment.ReloadOnChange">
+            <summary>
+            Boolean indicating whether or not a script is loaded again when its file changes.  Modules imported by the script are not checked.
+            Applies to the Worker execution mode.  Default is true.
+            </summary>
+        </member>
+        <member name="P:PythonSharp.PythonEnvironment.EnvironmentVariables">
+            <summary>
+            Environment variables to set for Python, in addition to those of the current process.  A null value removes a variable.
+            Applies to the Worker execution mode.
             </summary>
         </member>
         <member name="P:PythonSharp.PythonEnvironment.DisplayPipPackages">
@@ -149,6 +179,12 @@
             <summary>
             Instantiate.
             </summary>
+        </member>
+        <member name="M:PythonSharp.PythonEnvironment.FindPythonExecutable">
+            <summary>
+            Find the Python executable in the PATH environment variable.
+            </summary>
+            <returns>Full path and filename of the first python3 or python found, or null if there is none.</returns>
         </member>
         <member name="T:PythonSharp.PythonResult">
             <summary>
@@ -198,6 +234,7 @@
         <member name="T:PythonSharp.PythonRunner">
             <summary>
             Python runner.
+            In the Filesystem execution mode, use one instance per call.  In the Worker execution mode, keep one instance, share it between threads, and dispose it to stop its Python processes.
             </summary>
         </member>
         <member name="P:PythonSharp.PythonRunner.Logging">
@@ -208,6 +245,11 @@
         <member name="P:PythonSharp.PythonRunner.PythonEnvironment">
             <summary>
             Python environment.
+            </summary>
+        </member>
+        <member name="P:PythonSharp.PythonRunner.InterpreterVersion">
+            <summary>
+            Version of the Python interpreter, for example 3.14.8.  Null until a worker has started.
             </summary>
         </member>
         <member name="M:PythonSharp.PythonRunner.#ctor(PythonSharp.PythonEnvironment)">
@@ -228,6 +270,78 @@
             <param name="inputData">Input data.</param>
             <param name="contentType">Content type.</param>
             <returns>PythonResult.</returns>
+            <exception cref="T:System.ArgumentNullException">The script file or content type is null or empty.</exception>
+            <exception cref="T:System.IO.FileNotFoundException">The script file does not exist.</exception>
+            <exception cref="T:System.InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+        </member>
+        <member name="M:PythonSharp.PythonRunner.RunScriptAsync(System.String,System.String,System.String,System.Threading.CancellationToken)">
+            <summary>
+            Run a Python script.
+            Canceling stops waiting for the result.  A script that has already started runs to its end, or until the time limit in the Worker execution mode.
+            </summary>
+            <param name="scriptFile">Script file.</param>
+            <param name="inputData">Input data.</param>
+            <param name="contentType">Content type.</param>
+            <param name="token">Cancellation token.</param>
+            <returns>PythonResult.  A script that fails or exceeds the time limit gives a result with Success set to false.</returns>
+            <exception cref="T:System.ArgumentNullException">The script file or content type is null or empty.</exception>
+            <exception cref="T:System.IO.FileNotFoundException">The script file does not exist.</exception>
+            <exception cref="T:System.InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+            <exception cref="T:System.OperationCanceledException">The operation was canceled.</exception>
+        </member>
+        <member name="M:PythonSharp.PythonRunner.StartAsync(System.Threading.CancellationToken)">
+            <summary>
+            Start every worker, so that the first calls do not wait for Python to start.  Calling this method is optional.
+            Applies to the Worker execution mode, and does nothing in others.
+            </summary>
+            <param name="token">Cancellation token.</param>
+            <returns>Task.</returns>
+            <exception cref="T:System.InvalidOperationException">No Python executable was found, or Python could not be started.</exception>
+            <exception cref="T:System.OperationCanceledException">The operation was canceled.</exception>
+        </member>
+        <member name="M:PythonSharp.PythonRunner.LoadScriptAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Load a script without calling its process function, to find out whether it can run.  Statements at the top level of the script are executed.
+            Applies to the Worker execution mode.
+            </summary>
+            <param name="scriptFile">Script file.</param>
+            <param name="token">Cancellation token.</param>
+            <returns>PythonResult.  Success is true if the script loaded and defines a process function, and ErrorOutput has the reason if not.</returns>
+            <exception cref="T:System.ArgumentNullException">The script file is null or empty.</exception>
+            <exception cref="T:System.IO.FileNotFoundException">The script file does not exist.</exception>
+            <exception cref="T:System.InvalidOperationException">The execution mode is not Worker, the script file is empty, or no Python executable was found.</exception>
+            <exception cref="T:System.OperationCanceledException">The operation was canceled.</exception>
+        </member>
+        <member name="M:PythonSharp.PythonRunner.Dispose">
+            <summary>
+            Stop the Python processes started in the Worker execution mode.  Scripts that are running are stopped.
+            </summary>
+        </member>
+        <member name="M:PythonSharp.PythonRunner.Dispose(System.Boolean)">
+            <summary>
+            Dispose.
+            </summary>
+            <param name="disposing">Disposing.</param>
+        </member>
+        <member name="T:PythonSharp.PythonWorker">
+            <summary>
+            One Python process that runs one script at a time.  The pool makes sure that calls do not overlap.
+            </summary>
+        </member>
+        <member name="M:PythonSharp.PythonWorker.Dispose">
+            <summary>
+            Dispose.
+            </summary>
+        </member>
+        <member name="T:PythonSharp.PythonWorkerPool">
+            <summary>
+            Pool of Python processes.  Instances are thread safe.
+            </summary>
+        </member>
+        <member name="M:PythonSharp.PythonWorkerPool.Dispose">
+            <summary>
+            Dispose.
+            </summary>
         </member>
         <member name="T:PythonSharp.Severity">
             <summary>

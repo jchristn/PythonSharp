@@ -5,12 +5,15 @@
     using System.IO;
     using System.Runtime.InteropServices;
     using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
     using HeyShelli;
 
     /// <summary>
     /// Python runner.
+    /// In the Filesystem execution mode, use one instance per call.  In the Worker execution mode, keep one instance, share it between threads, and dispose it to stop its Python processes.
     /// </summary>
-    public class PythonRunner
+    public class PythonRunner : IDisposable
     {
         #region Public-Members
 
@@ -46,12 +49,27 @@
             }
         }
 
+        /// <summary>
+        /// Version of the Python interpreter, for example 3.14.8.  Null until a worker has started.
+        /// </summary>
+        public string InterpreterVersion
+        {
+            get
+            {
+                return _Pool?.InterpreterVersion;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
         private LoggingSettings _Logging = new LoggingSettings();
         private PythonEnvironment _PythonEnvironment = new PythonEnvironment();
+        private static readonly object _VirtualEnvironmentLock = new object();
+        private readonly object _PoolLock = new object();
+        private PythonWorkerPool _Pool = null;
+        private bool _Disposed = false;
 
         #endregion
 
@@ -82,13 +100,198 @@
                 return;
             }
 
-            string venvPython = VirtualEnvironmentExecutable();
+            lock (_VirtualEnvironmentLock) CreateVirtualEnvironment();
+        }
+
+        /// <summary>
+        /// Run a Python script.
+        /// </summary>
+        /// <param name="scriptFile">Script file.</param>
+        /// <param name="inputData">Input data.</param>
+        /// <param name="contentType">Content type.</param>
+        /// <returns>PythonResult.</returns>
+        /// <exception cref="ArgumentNullException">The script file or content type is null or empty.</exception>
+        /// <exception cref="FileNotFoundException">The script file does not exist.</exception>
+        /// <exception cref="InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+        public PythonResult RunScript(string scriptFile, string inputData, string contentType = "application/json")
+        {
+            if (String.IsNullOrEmpty(scriptFile)) throw new ArgumentNullException(nameof(scriptFile));
+            if (String.IsNullOrEmpty(contentType)) throw new ArgumentNullException(nameof(contentType));
+            scriptFile = scriptFile.Replace("\\", "/");
+            
+            if (inputData == null) inputData = "";
+
+            if (_PythonEnvironment.ExecutionMode == ExecutionModeEnum.Worker)
+                return RunScriptAsync(scriptFile, inputData, contentType).GetAwaiter().GetResult();
+
+            #region Setup-Virtual-Environment
+
+            if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
+            {
+                InitializeVirtualEnvironment();
+            }
+
+            #endregion
+
+            #region Process
+
+            switch (_PythonEnvironment.ExecutionMode)
+            {
+                case ExecutionModeEnum.Filesystem:
+                    return RunScriptFile(scriptFile, inputData, contentType);
+                default:
+                    throw new ArgumentException("Unknown execution mode '" + _PythonEnvironment.ExecutionMode.ToString() + "'.");
+            }
+
+            #endregion
+        }
+
+        /// <summary>
+        /// Run a Python script.
+        /// Canceling stops waiting for the result.  A script that has already started runs to its end, or until the time limit in the Worker execution mode.
+        /// </summary>
+        /// <param name="scriptFile">Script file.</param>
+        /// <param name="inputData">Input data.</param>
+        /// <param name="contentType">Content type.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>PythonResult.  A script that fails or exceeds the time limit gives a result with Success set to false.</returns>
+        /// <exception cref="ArgumentNullException">The script file or content type is null or empty.</exception>
+        /// <exception cref="FileNotFoundException">The script file does not exist.</exception>
+        /// <exception cref="InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        public async Task<PythonResult> RunScriptAsync(string scriptFile, string inputData, string contentType = "application/json", CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(scriptFile)) throw new ArgumentNullException(nameof(scriptFile));
+            if (String.IsNullOrEmpty(contentType)) throw new ArgumentNullException(nameof(contentType));
+            token.ThrowIfCancellationRequested();
+
+            if (_PythonEnvironment.ExecutionMode != ExecutionModeEnum.Worker)
+                return await Task.Run(() => RunScript(scriptFile, inputData, contentType), token).WaitAsync(token).ConfigureAwait(false);
+
+            string script = ResolveScript(scriptFile);
+            PythonWorkerPool pool = await GetPoolAsync(token).ConfigureAwait(false);
+            return await pool.ExecuteAsync(script, inputData ?? "", true, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Start every worker, so that the first calls do not wait for Python to start.  Calling this method is optional.
+        /// Applies to the Worker execution mode, and does nothing in others.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="InvalidOperationException">No Python executable was found, or Python could not be started.</exception>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        public async Task StartAsync(CancellationToken token = default)
+        {
+            if (_PythonEnvironment.ExecutionMode != ExecutionModeEnum.Worker) return;
+
+            PythonWorkerPool pool = await GetPoolAsync(token).ConfigureAwait(false);
+            await pool.StartAsync(token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Load a script without calling its process function, to find out whether it can run.  Statements at the top level of the script are executed.
+        /// Applies to the Worker execution mode.
+        /// </summary>
+        /// <param name="scriptFile">Script file.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>PythonResult.  Success is true if the script loaded and defines a process function, and ErrorOutput has the reason if not.</returns>
+        /// <exception cref="ArgumentNullException">The script file is null or empty.</exception>
+        /// <exception cref="FileNotFoundException">The script file does not exist.</exception>
+        /// <exception cref="InvalidOperationException">The execution mode is not Worker, the script file is empty, or no Python executable was found.</exception>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        public async Task<PythonResult> LoadScriptAsync(string scriptFile, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(scriptFile)) throw new ArgumentNullException(nameof(scriptFile));
+            if (_PythonEnvironment.ExecutionMode != ExecutionModeEnum.Worker)
+                throw new InvalidOperationException("Scripts can only be loaded in the Worker execution mode.");
+
+            string script = ResolveScript(scriptFile);
+            PythonWorkerPool pool = await GetPoolAsync(token).ConfigureAwait(false);
+            return await pool.ExecuteAsync(script, "", false, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Stop the Python processes started in the Worker execution mode.  Scripts that are running are stopped.
+        /// </summary>
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Dispose.
+        /// </summary>
+        /// <param name="disposing">Disposing.</param>
+        protected virtual void Dispose(bool disposing)
+        {
+            if (_Disposed) return;
+
+            lock (_PoolLock)
+            {
+                _Disposed = true;
+                if (disposing) _Pool?.Dispose();
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private string ResolveScript(string scriptFile)
+        {
+            string filename = Path.GetFullPath(Path.Combine(_PythonEnvironment.ScriptPath ?? "", scriptFile.Replace("\\", "/")));
+            FileInfo info = new FileInfo(filename);
+            if (!info.Exists) throw new FileNotFoundException("Could not find script file '" + filename + "'.", filename);
+            if (info.Length < 1) throw new InvalidOperationException("No contents found in script file '" + filename + "'.");
+            return filename;
+        }
+
+        private async Task<PythonWorkerPool> GetPoolAsync(CancellationToken token)
+        {
+            PythonWorkerPool pool = _Pool;
+            if (pool != null && !_Disposed) return pool;
+
+            // Creating a virtual environment takes seconds and blocks, so it does not run on the caller's thread.
+            return await Task.Run(() => CreatePool(), token).WaitAsync(token).ConfigureAwait(false);
+        }
+
+        private PythonWorkerPool CreatePool()
+        {
+            lock (_PoolLock)
+            {
+                if (_Disposed) throw new ObjectDisposedException(nameof(PythonRunner));
+                if (_Pool != null) return _Pool;
+
+                string executable = null;
+
+                if (String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
+                {
+                    executable = _PythonEnvironment.ResolveExecutable();
+                }
+                else
+                {
+                    InitializeVirtualEnvironment();
+                    executable = _PythonEnvironment.ResolveVirtualEnvironmentExecutable();
+                    if (!File.Exists(executable))
+                        throw new InvalidOperationException("The virtual environment at '" + _PythonEnvironment.VirtualEnvironmentPath + "' could not be created.");
+                }
+
+                _Pool = new PythonWorkerPool(_PythonEnvironment, executable, _Logging);
+                return _Pool;
+            }
+        }
+
+        private void CreateVirtualEnvironment()
+        {
+            string venvPython = _PythonEnvironment.ResolveVirtualEnvironmentExecutable();
 
             if (!File.Exists(venvPython))
             {
                 Log(Severity.Info, "virtual environment interpreter '" + venvPython + "' does not exist, creating virtual environment");
 
-                string cmd = ShellQuote(_PythonEnvironment.PythonExecutable) + " -m venv " + ShellQuote(_PythonEnvironment.VirtualEnvironmentPath);
+                string cmd = ShellQuote(_PythonEnvironment.ResolveExecutable()) + " -m venv " + ShellQuote(_PythonEnvironment.VirtualEnvironmentPath);
 
                 if (!String.IsNullOrEmpty(_PythonEnvironment.RequirementsFile))
                 {
@@ -116,47 +319,6 @@
                 Log(Severity.Debug, "virtual environment exists at " + _PythonEnvironment.VirtualEnvironmentPath);
             }
         }
-
-        /// <summary>
-        /// Run a Python script.
-        /// </summary>
-        /// <param name="scriptFile">Script file.</param>
-        /// <param name="inputData">Input data.</param>
-        /// <param name="contentType">Content type.</param>
-        /// <returns>PythonResult.</returns>
-        public PythonResult RunScript(string scriptFile, string inputData, string contentType = "application/json")
-        {
-            if (String.IsNullOrEmpty(scriptFile)) throw new ArgumentNullException(nameof(scriptFile));
-            if (String.IsNullOrEmpty(contentType)) throw new ArgumentNullException(nameof(contentType));
-            scriptFile = scriptFile.Replace("\\", "/");
-            
-            if (inputData == null) inputData = "";
-
-            #region Setup-Virtual-Environment
-
-            if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
-            {
-                InitializeVirtualEnvironment();
-            }
-
-            #endregion
-
-            #region Process
-
-            switch (_PythonEnvironment.ExecutionMode)
-            {
-                case ExecutionModeEnum.Filesystem:
-                    return RunScriptFile(scriptFile, inputData, contentType);
-                default:
-                    throw new ArgumentException("Unknown execution mode '" + _PythonEnvironment.ExecutionMode.ToString() + "'.");
-            }
-
-            #endregion
-        }
-
-        #endregion
-
-        #region Private-Methods
 
         private void Log(Severity sev, string msg)
         {
@@ -198,14 +360,6 @@
 
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return "\"" + path + "\"";
             return "'" + path.Replace("'", "'\\''") + "'";
-        }
-
-        private string VirtualEnvironmentExecutable()
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                return Path.Combine(_PythonEnvironment.VirtualEnvironmentPath, "Scripts", "python.exe");
-
-            return Path.Combine(_PythonEnvironment.VirtualEnvironmentPath, "bin", "python");
         }
 
         private string BuildActivateCommand()
@@ -278,12 +432,16 @@
 
             List<string> cmdEntriesList = new List<string>();
             
-            string executable = _PythonEnvironment.PythonExecutable;
+            string executable = null;
 
             if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
             {
-                executable = VirtualEnvironmentExecutable();
+                executable = _PythonEnvironment.ResolveVirtualEnvironmentExecutable();
                 cmdEntriesList.Add(BuildActivateCommand());
+            }
+            else
+            {
+                executable = _PythonEnvironment.ResolveExecutable();
             }
 
             if (_PythonEnvironment.DisplayPipPackages)

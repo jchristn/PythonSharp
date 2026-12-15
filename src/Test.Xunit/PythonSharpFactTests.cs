@@ -4,13 +4,13 @@ namespace Test.Xunit
     using System.Threading.Tasks;
     using Test.Shared;
     using Touchstone.Core;
-    using Touchstone.XunitAdapter;
+    using Touchstone.Xunit2Adapter;
     using Xunit;
 
     /// <summary>
     /// xUnit host for all shared PythonSharp Touchstone suites.
     /// </summary>
-    public sealed class PythonSharpFactTests : TouchstoneFactBase
+    public sealed class PythonSharpFactTests : TouchstoneXunit2FactBase
     {
         /// <summary>
         /// Shared PythonSharp test suites.

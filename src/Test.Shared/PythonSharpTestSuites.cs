@@ -44,6 +44,7 @@ namespace Test.Shared
                     BuildLoggingSuite(),
                     BuildRunnerGuardSuite(),
                     BuildExecutionSuite(settings),
+                    BuildWorkerSuite(settings),
                     BuildVirtualEnvironmentSuite(settings)
                 };
             }
@@ -86,7 +87,6 @@ namespace Test.Shared
                 caseId,
                 displayName,
                 _ => Task.CompletedTask,
-                skip: true,
                 skipReason: skipReason);
         }
     }

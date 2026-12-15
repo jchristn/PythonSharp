@@ -41,9 +41,10 @@ namespace Test.Automated
 
             PrintConfiguration(settings, resultsPath);
 
-            return await ConsoleRunner.RunAsync(
-                PythonSharpTestSuites.All,
-                resultsPath: resultsPath).ConfigureAwait(false);
+            ConsoleRunnerOptions options = new ConsoleRunnerOptions();
+            options.JsonResultsPath = resultsPath;
+
+            return await ConsoleRunner.RunAsync(PythonSharpTestSuites.All, options).ConfigureAwait(false);
         }
 
         private static bool ParseArguments(string[] args, PythonSharpTestSettings settings, out string? resultsPath)

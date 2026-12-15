@@ -23,7 +23,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -45,4 +47,51 @@ jobs:
         with:
           name: test-results-${{ matrix.os }}
           path: results.json
+          if-no-files-found: warn
+
+  # The same suites as a native binary, which shows that the library still works after trimming and ahead-of-time
+  # compilation. Native AOT compiles on the OS it targets, so each has its own job.
+  aot:
+    name: AOT suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            exe: Test.Aot
+          - os: windows-latest
+            rid: win-x64
+            exe: Test.Aot.exe
+          - os: macos-latest
+            rid: osx-arm64
+            exe: Test.Aot
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Publish native AOT
+        run: dotnet publish src/Test.Aot -c Release -r ${{ matrix.rid }} -o out/aot
+
+      - name: Run AOT tests
+        run: ./out/aot/${{ matrix.exe }} --run-venv-execution --results results-aot.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-aot-${{ matrix.os }}
+          path: results-aot.json
           if-no-files-found: warn

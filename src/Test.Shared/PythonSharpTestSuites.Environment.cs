@@ -34,7 +34,9 @@ namespace Test.Shared
                     SyncCase(suiteId, "VirtualEnvironmentPathNormalization", "VirtualEnvironmentPath normalizes null, empty, and relative values", TestVirtualEnvironmentPathNormalization),
                     SyncCase(suiteId, "RequirementsFileNormalization", "RequirementsFile normalizes null, empty, and relative values", TestRequirementsFileNormalization),
                     SyncCase(suiteId, "ShellCommandGuards", "Shell command properties reject null/empty and round-trip valid values", TestShellCommandGuards),
-                    SyncCase(suiteId, "FlagAndEnumSetters", "Boolean and enum properties round-trip", TestFlagAndEnumSetters)
+                    SyncCase(suiteId, "FlagAndEnumSetters", "Boolean and enum properties round-trip", TestFlagAndEnumSetters),
+                    SyncCase(suiteId, "WorkerSettings", "Worker settings reject values out of range", TestWorkerSettings),
+                    SyncCase(suiteId, "FindPythonExecutable", "FindPythonExecutable returns an existing file or null", TestFindPythonExecutable)
                 });
         }
 
@@ -54,6 +56,31 @@ namespace Test.Shared
             AssertEqual(ExecutionModeEnum.Filesystem.ToString(), env.ExecutionMode.ToString(), "default ExecutionMode");
             AssertFalse(env.DisplayPipPackages, "default DisplayPipPackages should be false");
             AssertFalse(env.DisplayFullScript, "default DisplayFullScript should be false");
+            AssertEqual(4, env.WorkerCount, "default WorkerCount");
+            AssertEqual(30000, env.TimeoutMs, "default TimeoutMs");
+            AssertTrue(env.ReloadOnChange, "default ReloadOnChange should be true");
+            AssertEqual(0, env.EnvironmentVariables.Count, "default EnvironmentVariables count");
+        }
+
+        private static void TestWorkerSettings()
+        {
+            PythonEnvironment env = new PythonEnvironment();
+
+            AssertThrows<ArgumentOutOfRangeException>(() => env.WorkerCount = 0);
+            AssertThrows<ArgumentOutOfRangeException>(() => env.WorkerCount = 257);
+            AssertThrows<ArgumentOutOfRangeException>(() => env.TimeoutMs = -1);
+            env.WorkerCount = 256;
+            env.TimeoutMs = 0;
+            env.EnvironmentVariables = null!;
+            AssertEqual(256, env.WorkerCount, "WorkerCount");
+            AssertEqual(0, env.TimeoutMs, "TimeoutMs");
+            AssertNotNull(env.EnvironmentVariables, "EnvironmentVariables");
+        }
+
+        private static void TestFindPythonExecutable()
+        {
+            string? found = PythonEnvironment.FindPythonExecutable();
+            AssertTrue(found == null || File.Exists(found), "a found executable should exist");
         }
 
         private static void TestEnvironmentSeparators()
