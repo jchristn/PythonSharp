@@ -82,7 +82,7 @@ namespace Test.Shared
                     PythonCase(settings, suiteId, "HelperModules", "A script can import modules next to it", TestWorkerHelper),
                     PythonCase(settings, suiteId, "EnvironmentVariables", "EnvironmentVariables sets and removes variables", TestWorkerVariables),
                     PythonCase(settings, suiteId, "StartReportsVersion", "StartAsync starts Python and reports its version", TestWorkerStart),
-                    PythonCase(settings, suiteId, "StartFailureReported", "StartAsync throws when the executable cannot be started, and calls fail", TestWorkerStartFailure),
+                    PythonCase(settings, suiteId, "StartFailureReported", "StartAsync and calls throw when the executable cannot be started", TestWorkerStartFailure),
                     PythonCase(settings, suiteId, "MissingScriptThrows", "A missing or empty script throws in the worker execution mode", TestWorkerMissing),
                     PythonCase(settings, suiteId, "DisposeStopsProcesses", "Dispose stops running scripts, and later calls throw", TestWorkerDispose),
                     VenvCase(settings, suiteId, "VirtualEnvironment", "A worker runs the virtual environment's own interpreter", TestWorkerVenv),
@@ -349,9 +349,7 @@ namespace Test.Shared
                 context.WriteScript("not-python.txt", "not a program");
                 env.PythonExecutable = context.PathIn("not-python.txt");
                 await AssertThrowsAsync<InvalidOperationException>(() => runner.StartAsync()).ConfigureAwait(false);
-                PythonResult result = await RunAsync(runner, context, EchoScript, "{}");
-                AssertFalse(result.Success, "a call without an interpreter should fail");
-                AssertNotNull(result.Exception, "exception");
+                await AssertThrowsAsync<InvalidOperationException>(() => RunAsync(runner, context, EchoScript, "{}")).ConfigureAwait(false);
             });
         }
 

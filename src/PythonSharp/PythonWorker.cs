@@ -28,7 +28,7 @@
             {
                 try
                 {
-                    return _Process.HasExited;
+                    return _Stopped || _Process.HasExited;
                 }
                 catch (InvalidOperationException)
                 {
@@ -57,6 +57,7 @@
         private readonly StringBuilder _ErrorOutput = new StringBuilder();
         private Stream _Input = null;
         private Stream _Output = null;
+        private volatile bool _Stopped = false;
         private int _Disposed = 0;
 
         #endregion
@@ -286,6 +287,9 @@
 
         private void Kill()
         {
+            // The time limit can be reached just as a call finishes.  The call keeps its result, and the process is not used again.
+            _Stopped = true;
+
             try
             {
                 if (!_Process.HasExited) Compatibility.KillTree(_Process);

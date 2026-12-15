@@ -9,6 +9,12 @@
             What the library needs of newer versions of .NET that .NET Standard does not have.
             </summary>
         </member>
+        <member name="M:PythonSharp.Compatibility.VerifyExecutable(System.String)">
+            <summary>
+            Check that an executable starts, so that a wrong one is reported as that and not as an error in a script.
+            </summary>
+            <param name="executable">Path to the executable.</param>
+        </member>
         <member name="T:PythonSharp.ExecutionModeEnum">
             <summary>
             Execution mode.
@@ -266,6 +272,8 @@
             <summary>
             Initialize the virtual environment specified in the PythonEnvironment object.
             </summary>
+            <exception cref="T:System.IO.FileNotFoundException">The requirements file does not exist.</exception>
+            <exception cref="T:System.InvalidOperationException">The virtual environment could not be created, a package could not be installed, or no Python executable was found.</exception>
         </member>
         <member name="M:PythonSharp.PythonRunner.RunScript(System.String,System.String,System.String)">
             <summary>
@@ -277,7 +285,7 @@
             <returns>PythonResult.</returns>
             <exception cref="T:System.ArgumentNullException">The script file or content type is null or empty.</exception>
             <exception cref="T:System.IO.FileNotFoundException">The script file does not exist.</exception>
-            <exception cref="T:System.InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+            <exception cref="T:System.InvalidOperationException">The script file is empty, no Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
         </member>
         <member name="M:PythonSharp.PythonRunner.RunScriptAsync(System.String,System.String,System.String,System.Threading.CancellationToken)">
             <summary>
@@ -291,7 +299,7 @@
             <returns>PythonResult.  A script that fails or exceeds the time limit gives a result with Success set to false.</returns>
             <exception cref="T:System.ArgumentNullException">The script file or content type is null or empty.</exception>
             <exception cref="T:System.IO.FileNotFoundException">The script file does not exist.</exception>
-            <exception cref="T:System.InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+            <exception cref="T:System.InvalidOperationException">The script file is empty, no Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
             <exception cref="T:System.OperationCanceledException">The operation was canceled.</exception>
         </member>
         <member name="M:PythonSharp.PythonRunner.StartAsync(System.Threading.CancellationToken)">
@@ -301,7 +309,7 @@
             </summary>
             <param name="token">Cancellation token.</param>
             <returns>Task.</returns>
-            <exception cref="T:System.InvalidOperationException">No Python executable was found, or Python could not be started.</exception>
+            <exception cref="T:System.InvalidOperationException">No Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
             <exception cref="T:System.OperationCanceledException">The operation was canceled.</exception>
         </member>
         <member name="M:PythonSharp.PythonRunner.LoadScriptAsync(System.String,System.Threading.CancellationToken)">
@@ -314,7 +322,7 @@
             <returns>PythonResult.  Success is true if the script loaded and defines a process function, and ErrorOutput has the reason if not.</returns>
             <exception cref="T:System.ArgumentNullException">The script file is null or empty.</exception>
             <exception cref="T:System.IO.FileNotFoundException">The script file does not exist.</exception>
-            <exception cref="T:System.InvalidOperationException">The execution mode is not Worker, the script file is empty, or no Python executable was found.</exception>
+            <exception cref="T:System.InvalidOperationException">The execution mode is not Worker, the script file is empty, no Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
             <exception cref="T:System.OperationCanceledException">The operation was canceled.</exception>
         </member>
         <member name="M:PythonSharp.PythonRunner.Dispose">

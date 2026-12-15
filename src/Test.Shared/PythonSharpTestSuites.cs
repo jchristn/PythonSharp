@@ -45,6 +45,7 @@ namespace Test.Shared
                     BuildRunnerGuardSuite(),
                     BuildExecutionSuite(settings),
                     BuildWorkerSuite(settings),
+                    BuildErrorHandlingSuite(settings),
                     BuildVirtualEnvironmentSuite(settings)
                 };
             }

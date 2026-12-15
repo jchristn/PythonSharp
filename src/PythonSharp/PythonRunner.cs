@@ -69,6 +69,7 @@
         private static readonly object _VirtualEnvironmentLock = new object();
         private readonly object _PoolLock = new object();
         private PythonWorkerPool _Pool = null;
+        private string _VerifiedExecutable = null;
         private bool _Disposed = false;
 
         #endregion
@@ -92,6 +93,8 @@
         /// <summary>
         /// Initialize the virtual environment specified in the PythonEnvironment object.
         /// </summary>
+        /// <exception cref="FileNotFoundException">The requirements file does not exist.</exception>
+        /// <exception cref="InvalidOperationException">The virtual environment could not be created, a package could not be installed, or no Python executable was found.</exception>
         public void InitializeVirtualEnvironment()
         {
             if (String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
@@ -112,7 +115,7 @@
         /// <returns>PythonResult.</returns>
         /// <exception cref="ArgumentNullException">The script file or content type is null or empty.</exception>
         /// <exception cref="FileNotFoundException">The script file does not exist.</exception>
-        /// <exception cref="InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+        /// <exception cref="InvalidOperationException">The script file is empty, no Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
         public PythonResult RunScript(string scriptFile, string inputData, string contentType = "application/json")
         {
             if (String.IsNullOrEmpty(scriptFile)) throw new ArgumentNullException(nameof(scriptFile));
@@ -124,14 +127,7 @@
             if (_PythonEnvironment.ExecutionMode == ExecutionModeEnum.Worker)
                 return RunScriptAsync(scriptFile, inputData, contentType).GetAwaiter().GetResult();
 
-            #region Setup-Virtual-Environment
-
-            if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath))
-            {
-                InitializeVirtualEnvironment();
-            }
-
-            #endregion
+            if (_Disposed) throw new ObjectDisposedException(nameof(PythonRunner));
 
             #region Process
 
@@ -157,7 +153,7 @@
         /// <returns>PythonResult.  A script that fails or exceeds the time limit gives a result with Success set to false.</returns>
         /// <exception cref="ArgumentNullException">The script file or content type is null or empty.</exception>
         /// <exception cref="FileNotFoundException">The script file does not exist.</exception>
-        /// <exception cref="InvalidOperationException">The script file is empty, or no Python executable was found.</exception>
+        /// <exception cref="InvalidOperationException">The script file is empty, no Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
         /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
         public async Task<PythonResult> RunScriptAsync(string scriptFile, string inputData, string contentType = "application/json", CancellationToken token = default)
         {
@@ -179,7 +175,7 @@
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        /// <exception cref="InvalidOperationException">No Python executable was found, or Python could not be started.</exception>
+        /// <exception cref="InvalidOperationException">No Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
         /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
         public async Task StartAsync(CancellationToken token = default)
         {
@@ -198,7 +194,7 @@
         /// <returns>PythonResult.  Success is true if the script loaded and defines a process function, and ErrorOutput has the reason if not.</returns>
         /// <exception cref="ArgumentNullException">The script file is null or empty.</exception>
         /// <exception cref="FileNotFoundException">The script file does not exist.</exception>
-        /// <exception cref="InvalidOperationException">The execution mode is not Worker, the script file is empty, or no Python executable was found.</exception>
+        /// <exception cref="InvalidOperationException">The execution mode is not Worker, the script file is empty, no Python executable was found, it could not be started, or the virtual environment could not be set up.</exception>
         /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
         public async Task<PythonResult> LoadScriptAsync(string scriptFile, CancellationToken token = default)
         {
@@ -248,6 +244,13 @@
             return filename;
         }
 
+        private void VerifyExecutable(string executable)
+        {
+            if (_VerifiedExecutable == executable) return;
+            Compatibility.VerifyExecutable(executable);
+            _VerifiedExecutable = executable;
+        }
+
         private async Task<PythonWorkerPool> GetPoolAsync(CancellationToken token)
         {
             PythonWorkerPool pool = _Pool;
@@ -274,10 +277,9 @@
                 {
                     InitializeVirtualEnvironment();
                     executable = _PythonEnvironment.ResolveVirtualEnvironmentExecutable();
-                    if (!File.Exists(executable))
-                        throw new InvalidOperationException("The virtual environment at '" + _PythonEnvironment.VirtualEnvironmentPath + "' could not be created.");
                 }
 
+                VerifyExecutable(executable);
                 _Pool = new PythonWorkerPool(_PythonEnvironment, executable, _Logging);
                 return _Pool;
             }
@@ -285,39 +287,108 @@
 
         private void CreateVirtualEnvironment()
         {
+            string path = _PythonEnvironment.VirtualEnvironmentPath;
             string venvPython = _PythonEnvironment.ResolveVirtualEnvironmentExecutable();
 
-            if (!File.Exists(venvPython))
+            // This file exists until everything is installed, so an installation that failed or was interrupted is done again.
+            string marker = Path.Combine(path, ".pythonsharp-incomplete");
+
+            if (IsVirtualEnvironmentComplete(venvPython, marker))
             {
-                Log(Severity.Info, "virtual environment interpreter '" + venvPython + "' does not exist, creating virtual environment");
+                Log(Severity.Debug, "virtual environment exists at " + path);
+                return;
+            }
 
-                string cmd = ShellQuote(_PythonEnvironment.ResolveExecutable()) + " -m venv " + ShellQuote(_PythonEnvironment.VirtualEnvironmentPath);
+            string requirements = _PythonEnvironment.RequirementsFile;
+            if (!String.IsNullOrEmpty(requirements) && !File.Exists(requirements))
+                throw new FileNotFoundException("Could not find requirements file '" + requirements + "'.", requirements);
 
-                if (!String.IsNullOrEmpty(_PythonEnvironment.RequirementsFile))
+            string executable = _PythonEnvironment.ResolveExecutable();
+            VerifyExecutable(executable);
+            Log(Severity.Info, "creating virtual environment at " + path);
+
+            using (FileStream installing = OpenInstallationMarker(path, venvPython, marker))
+            {
+                if (installing == null)
+                {
+                    Log(Severity.Debug, "another process created the virtual environment at " + path);
+                    return;
+                }
+
+                RunInstallation(
+                    ShellQuote(executable) + " -m venv " + ShellQuote(path),
+                    "The virtual environment at '" + path + "' could not be created");
+
+                if (!File.Exists(venvPython))
+                    throw new InvalidOperationException("The virtual environment at '" + path + "' could not be created: it has no interpreter.");
+
+                if (!String.IsNullOrEmpty(requirements))
                 {
                     // The virtual environment's own interpreter runs pip, so packages are installed inside of it.
-                    cmd +=
-                        " && " + ShellQuote(venvPython) + " -m pip install "
-                        + (_PythonEnvironment.QuietRequirementsInstallation ? "-q " : "")
-                        + "-r " + ShellQuote(_PythonEnvironment.RequirementsFile);
-                }
-
-                int result = BuildShell().Go(cmd);
-                _Logging.LogShellCommand(cmd, result);
-
-                if (result != 0)
-                {
-                    Log(Severity.Warn, "unable to setup virtual environment at " + _PythonEnvironment.VirtualEnvironmentPath);
-                }
-                else
-                {
-                    Log(Severity.Info, "created virtual environment at " + _PythonEnvironment.VirtualEnvironmentPath);
+                    RunInstallation(
+                        ShellQuote(venvPython) + " -m pip install "
+                            + (_PythonEnvironment.QuietRequirementsInstallation ? "-q " : "")
+                            + "-r " + ShellQuote(requirements),
+                        "The packages listed in '" + requirements + "' could not be installed");
                 }
             }
-            else
+
+            DeleteTemporaryFile(marker);
+            Log(Severity.Info, "created virtual environment at " + path);
+        }
+
+        private static bool IsVirtualEnvironmentComplete(string venvPython, string marker)
+        {
+            return File.Exists(venvPython) && !File.Exists(marker);
+        }
+
+        private static FileStream OpenInstallationMarker(string path, string venvPython, string marker)
+        {
+            try
             {
-                Log(Severity.Debug, "virtual environment exists at " + _PythonEnvironment.VirtualEnvironmentPath);
+                Directory.CreateDirectory(path);
             }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException("The virtual environment at '" + path + "' could not be created: " + e.Message, e);
+            }
+
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(marker, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (UnauthorizedAccessException e)
+                {
+                    throw new InvalidOperationException("The virtual environment at '" + path + "' could not be created: " + e.Message, e);
+                }
+                catch (IOException e)
+                {
+                    if (IsVirtualEnvironmentComplete(venvPython, marker)) return null;
+                    if (!File.Exists(marker)) throw new InvalidOperationException("The virtual environment at '" + path + "' could not be created: " + e.Message, e);
+
+                    // Another process has the file open while it installs.
+                    Thread.Sleep(200);
+                }
+            }
+        }
+
+        private void RunInstallation(string cmd, string failure)
+        {
+            StringBuilder output = new StringBuilder();
+            Shelli shelli = BuildShell();
+            shelli.OutputDataReceived += (string msg) => { if (msg != null) lock (output) output.Append(msg + Environment.NewLine); };
+            shelli.ErrorDataReceived += (string msg) => { if (msg != null) lock (output) output.Append(msg + Environment.NewLine); };
+
+            int result = shelli.Go(cmd);
+            _Logging.LogShellCommand(cmd, result);
+            if (result == 0) return;
+
+            string reason = "";
+            lock (output) reason = output.ToString().Trim();
+            Log(Severity.Warn, failure);
+            throw new InvalidOperationException(failure + ", exit code " + result + "." + (String.IsNullOrEmpty(reason) ? "" : "  " + reason));
         }
 
         private void Log(Severity sev, string msg)
@@ -390,7 +461,8 @@
             string guid = Guid.NewGuid().ToString();
             _Logging.Log(Severity.Debug, "executing script using GUID " + guid);
 
-            string userScriptFilename = Path.GetFullPath(Path.Combine(_PythonEnvironment.ScriptPath ?? "", scriptFile));
+            string userScriptFilename = ResolveScript(scriptFile);
+            if (!String.IsNullOrEmpty(_PythonEnvironment.VirtualEnvironmentPath)) InitializeVirtualEnvironment();
             string[] userScriptLines = File.ReadAllLines(userScriptFilename);
             if (userScriptLines == null || userScriptLines.Length < 1)
             {
@@ -445,6 +517,8 @@
                 executable = _PythonEnvironment.ResolveExecutable();
             }
 
+            VerifyExecutable(executable);
+
             if (_PythonEnvironment.DisplayPipPackages)
                 cmdEntriesList.Add(ShellQuote(executable) + " -m pip list");
 
@@ -474,6 +548,18 @@
 
                 result.ConsoleOutput = sbOutput.ToString();
                 result.ErrorOutput = sbError.ToString();
+
+                if (result.Success && !File.Exists(masterScriptResultFilename))
+                {
+                    result.Success = false;
+                    result.Result = -1;
+                    result.Exception = new InvalidOperationException("The process ended before the script returned a value.");
+                    if (String.IsNullOrEmpty(result.ErrorOutput)) result.ErrorOutput = result.Exception.Message;
+                }
+                else if (!result.Success && String.IsNullOrEmpty(result.ErrorOutput))
+                {
+                    result.ErrorOutput = "The process ended with exit code " + result.Result + ".";
+                }
 
                 if (File.Exists(masterScriptResultFilename))
                 {

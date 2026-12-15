@@ -3,8 +3,8 @@
 	<PropertyGroup>
 		<TargetFrameworks>netstandard2.0;netstandard2.1;net8.0;net10.0</TargetFrameworks>
 		<LangVersion>latest</LangVersion>
-		<Version>1.1.1</Version>
-		<AssemblyVersion>1.1.1</AssemblyVersion>
+		<Version>1.2.0</Version>
+		<AssemblyVersion>1.2.0</AssemblyVersion>
 		<ApplicationIcon>logo.ico</ApplicationIcon>
 		<GenerateDocumentationFile>True</GenerateDocumentationFile>
 		<DocumentationFile>PythonSharp.xml</DocumentationFile>
@@ -18,7 +18,7 @@
 		<RepositoryUrl>https://github.com/jchristn/pythonsharp</RepositoryUrl>
 		<RepositoryType>github</RepositoryType>
 		<PackageTags>python virtual environment script</PackageTags>
-		<PackageReleaseNotes>Added .NET Standard 2.0 and 2.1 and .NET 10. See CHANGELOG.md.</PackageReleaseNotes>
+		<PackageReleaseNotes>Errors in the setup throw, and fixes for the worker mode. See CHANGELOG.md.</PackageReleaseNotes>
 		<PackageLicenseFile>LICENSE.md</PackageLicenseFile>
 		<IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
 		<IncludeSymbols>True</IncludeSymbols>
@@ -31,7 +31,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <Content Include="logo.ico" />
+	  <Content Include="logo.ico" Pack="False" />
 	</ItemGroup>
 
 	<ItemGroup>

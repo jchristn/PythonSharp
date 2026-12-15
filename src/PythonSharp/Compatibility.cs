@@ -1,6 +1,7 @@
 ﻿namespace PythonSharp
 {
     using System;
+    using System.ComponentModel;
     using System.Diagnostics;
     using System.IO;
     using System.Reflection;
@@ -37,6 +38,46 @@
 #else
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
 #endif
+        }
+
+        /// <summary>
+        /// Check that an executable starts, so that a wrong one is reported as that and not as an error in a script.
+        /// </summary>
+        /// <param name="executable">Path to the executable.</param>
+        internal static void VerifyExecutable(string executable)
+        {
+            const int limitMs = 30000;
+
+            ProcessStartInfo info = new ProcessStartInfo(executable, "--version");
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+
+            try
+            {
+                using (Process process = Process.Start(info))
+                {
+                    Task<string> output = process.StandardOutput.ReadToEndAsync();
+                    Task<string> error = process.StandardError.ReadToEndAsync();
+
+                    if (!process.WaitForExit(limitMs))
+                    {
+                        KillTree(process);
+                        throw new InvalidOperationException("'" + executable + " --version' did not finish within " + limitMs + " ms.");
+                    }
+
+                    if (process.ExitCode != 0)
+                    {
+                        string reason = (output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult()).Trim();
+                        throw new InvalidOperationException("'" + executable + " --version' ended with exit code " + process.ExitCode + ".  " + reason);
+                    }
+                }
+            }
+            catch (Win32Exception e)
+            {
+                throw new InvalidOperationException("Unable to start '" + executable + "': " + e.Message, e);
+            }
         }
 
         internal static void KillTree(Process process)

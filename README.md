@@ -199,11 +199,11 @@ These give a result with `Success` `false`, `Data` `null` or empty, and `Excepti
 
 | What happens | `Filesystem` mode | `Worker` mode |
 |---|---|---|
-| The script ends the process, for example with `os._exit()`, or it crashes | `Success` is `false`, and `Result` is the exit code.  **With exit code 0, `Success` is `true` and `Data` is `null`** | `Success` is `false`, `Result` is -1, and `Exception` is an `InvalidOperationException` with the exit code |
+| The script ends the process, for example with `os._exit()`, or it crashes | `Success` is `false`, and `Result` is the exit code.  With exit code 0, `Result` is -1 and `Exception` is an `InvalidOperationException`, because the script returned no value | `Success` is `false`, `Result` is -1, and `Exception` is an `InvalidOperationException` with the exit code |
 | The script runs longer than `TimeoutMs`, 30 seconds by default | No limit: `TimeoutMs` has no effect | The process is stopped.  `Success` is `false`, `Result` is -1, and `Exception` is a `TimeoutException` |
 | No worker is free within `TimeoutMs` | Does not apply | The same, with the message `No Python worker became available within ...` |
 
-In `Worker` mode, a process that ended or was stopped is replaced, and later calls work again.  Nothing is retried: call again if it is safe to run the script twice.
+In `Worker` mode, a process that ended or was stopped is replaced, and later calls work again.  A call that finishes just as its time limit is reached keeps its result.  Nothing is retried: call again if it is safe to run the script twice.
 
 ### Errors in the setup
 
@@ -213,16 +213,17 @@ These throw from the call, or from the property you set.
 |---|---|
 | No `python3` or `python` in PATH, and `PythonExecutable` not set | `InvalidOperationException` |
 | `PythonExecutable` is set to a file that does not exist | `FileNotFoundException`, when you set it |
-| `PythonExecutable` exists but cannot be started | `InvalidOperationException` from `StartAsync`.  From a call, a result with `Success` `false` |
-| `RequirementsFile` does not exist, or `pip install` fails | **No error.**  A warning is logged, and scripts run without the missing packages |
-| `VirtualEnvironmentPath` cannot be created | `InvalidOperationException` in `Worker` mode.  In `Filesystem` mode, `Success` is `false` |
+| `PythonExecutable` exists but cannot be started | `InvalidOperationException` |
+| `VirtualEnvironmentPath` cannot be created | `InvalidOperationException`, with the output of Python |
+| `RequirementsFile` does not exist when the virtual environment is created | `FileNotFoundException` |
+| `pip install` fails | `InvalidOperationException`, with the output of pip |
 | The script file does not exist | `FileNotFoundException` |
 | The script file is empty | `InvalidOperationException` |
 | The name of the script is null or empty | `ArgumentNullException` |
 | The `CancellationToken` is canceled | `OperationCanceledException`.  The script is not stopped |
-| The runner was disposed (`Worker` mode) | `ObjectDisposedException` |
+| The runner was disposed | `ObjectDisposedException` |
 
-PythonSharp does not install the packages again while the virtual environment exists.  After a failed installation, fix the cause, delete the virtual environment directory, and run again.  To find out at startup whether packages are there, load a script that imports them with `LoadScriptAsync`.
+Each call tries the installation again until it succeeds, also after a restart: a file named `.pythonsharp-incomplete` in the virtual environment marks one that is not finished.  After that the packages are not installed again, so delete the virtual environment directory when you change `RequirementsFile`.  Call `InitializeVirtualEnvironment()` at startup to find out before the first call.
 
 In `Worker` mode, call `StartAsync` and then `LoadScriptAsync` for each script when your application starts, to find most of these problems before the first real call.  `LoadScriptAsync` reports errors in a script the same way as a call, without running `process`.
 
